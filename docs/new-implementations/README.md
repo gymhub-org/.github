@@ -1,0 +1,14 @@
+# Specs and plans
+
+Cross-cutting specs. They were written in the monorepo, so file paths inside them use the old layout:
+
+| Old path | Now |
+|---|---|
+| `backend/…` | repository `gymhub-backend`, same path without the `backend/` prefix |
+| `frontend-react/…` | repository `gymhub-frontend`, same path without the prefix |
+| `ai-server/…`, `gymhub-mcp/…` | repository `gymhub-ai`, unchanged |
+| `docs/UI/…`, `docs/new-implementations/refactor-analytics-4-states.md` | repository `gymhub-frontend` |
+
+- [`migration-google-health-api.md`](migration-google-health-api.md) — Fitbit → Google Health API migration (active).
+- [`feature-ai-chatbot.md`](feature-ai-chatbot.md) — AI chatbot design (historical).
+- [`fix-security-hardening.md`](fix-security-hardening.md) — security hardening plan (historical).
