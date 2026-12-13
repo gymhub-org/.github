@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/gymhub-org/.github/main/profile/gymhub-logo.svg" alt="GymHub logo" width="96" />
-
 # GymHub
 
 **Personal fitness platform — workout tracking, performance analytics, health data sync, Google Calendar integration and an AI coach**
