@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="gymhub-logo.svg" alt="GymHub logo" width="96" />
+<img src="https://raw.githubusercontent.com/gymhub-org/.github/main/profile/gymhub-logo.svg" alt="GymHub logo" width="96" />
 
 # GymHub
 
