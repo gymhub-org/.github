@@ -30,7 +30,7 @@ GymHub is a full-stack personal fitness app built to bridge the gap between raw 
 | [**gymhub-frontend**](https://github.com/gymhub-org/gymhub-frontend) | React + Vite + TypeScript single-page app |
 | [**gymhub-ai**](https://github.com/gymhub-org/gymhub-ai) | AI chat server (Gemini) and the GymHub MCP server |
 
-Roadmap, status and project-wide docs: [`docs/roadmap.md`](https://github.com/gymhub-org/.github/blob/main/docs/roadmap.md).
+Roadmap, status and project-wide docs: [`docs/roadmap.md`](https://github.com/gymhub-org/.github/blob/main/docs/roadmap.md). Shared CI/CD workflows: [`docs/ci-cd.md`](https://github.com/gymhub-org/.github/blob/main/docs/ci-cd.md).
 
 ---
 

@@ -1,0 +1,43 @@
+# Reusable: every non-merge commit of a pull request must follow Conventional Commits.
+# See docs/ci-cd.md for the caller example.
+name: Reusable - Conventional Commits
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    name: Conventional Commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the pull request history
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Validate commit messages
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "::notice::Not a pull_request event; nothing to validate."
+            exit 0
+          fi
+          pattern='^(feat|fix|docs|style|refactor|test|chore|perf|build|ci|revert)(\([a-z0-9._/-]+\))?!?: .+'
+          status=0
+          # Merge commits are skipped; every other commit of the PR must follow the convention.
+          while IFS=$'\t' read -r sha subject; do
+            if [[ ! "$subject" =~ $pattern ]]; then
+              echo "::error::Commit ${sha:0:7} does not follow Conventional Commits: '$subject'"
+              status=1
+            fi
+          done < <(git log --no-merges --format='%H%x09%s' "$BASE_SHA..$HEAD_SHA")
+          exit "$status"

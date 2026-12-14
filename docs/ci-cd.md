@@ -1,0 +1,293 @@
+# CI/CD: reusable workflows
+
+The shared CI/CD logic of GymHub lives in this repository as
+[reusable workflows](https://docs.github.com/en/actions/sharing-automations/reusing-workflows)
+(`on: workflow_call`). `gymhub-backend`, `gymhub-frontend` and `gymhub-ai` call them
+instead of duplicating the steps.
+
+Everything that is specific to one repository stays in the caller:
+
+- the **`changes` job** (path filters that decide what to run),
+- the **`ci-ok` aggregator** (the single required status check for branch protection),
+- the **triggers** and **`concurrency`** settings.
+
+Callers reference the workflows by branch: `gymhub-org/.github/.github/workflows/<file>@main`.
+Pin to a commit SHA instead if you want a caller to be immune to changes here.
+
+## Permissions
+
+A reusable workflow can only keep or reduce the permissions of the calling job; it can never
+raise them. The caller job that has `uses:` must therefore grant what the workflow needs
+(table below). Each reusable workflow already narrows permissions per inner job.
+
+| Workflow | Caller job must grant |
+|---|---|
+| `reusable-conventional-commits.yml` | `contents: read` |
+| `reusable-python-checks.yml` | `contents: read` |
+| `reusable-trivy-fs.yml` | `contents: read`, `security-events: write` |
+| `reusable-docker-ci.yml` | `contents: read` |
+| `reusable-release-image.yml` | `contents: write`, `packages: write`, `actions: read` |
+
+## Workflows
+
+### `reusable-conventional-commits.yml`
+
+Checks that every non-merge commit of a pull request follows Conventional Commits. Types:
+`feat|fix|docs|style|refactor|test|chore|perf|build|ci|revert`; scope `[a-z0-9._/-]+`; optional `!`.
+Outside `pull_request` events it does nothing. No inputs.
+
+### `reusable-python-checks.yml`
+
+Installs dependencies with [uv](https://docs.astral.sh/uv/) (cached through `astral-sh/setup-uv`), then
+runs `ruff check` and `pytest`.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `working-directory` | `.` | Package directory |
+| `python-version` | `''` | Version such as `3.11`; wins over the file |
+| `python-version-file` | `.python-version` | Version file, relative to `working-directory` |
+| `requirements` | `requirements.txt requirements-dev.txt` | Space-separated files, relative to `working-directory` |
+| `ruff-args` | `.` | Arguments for `ruff check` |
+| `pytest-args` | `-q` | Arguments for pytest |
+
+`ruff` and `pytest` must come from the requirements files.
+
+### `reusable-trivy-fs.yml`
+
+Trivy filesystem scan (vulnerabilities, secrets, misconfigurations), **report only**. Results go to
+code scanning as SARIF; the upload is non-blocking (private repositories need GitHub Advanced Security).
+
+| Input | Default |
+|---|---|
+| `scan-ref` | `.` |
+| `severity` | `CRITICAL,HIGH` |
+
+### `reusable-docker-ci.yml`
+
+Builds the image for `linux/amd64` (`load: true`, no push) and runs a report-only Trivy image scan.
+The GHA cache scope is `<image-name>-amd64`, the same scope the release build uses, so a release can
+reuse the cache built by CI on `main`.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `image-name` | required | Short name, e.g. `gymhub-backend` |
+| `context` | `.` | Build context |
+| `dockerfile` | `Dockerfile` | Dockerfile path from the repository root |
+
+### `reusable-release-image.yml`
+
+Run it from a workflow triggered by a `vX.Y.Z` tag push. Jobs, in order:
+
+1. **validate**: strict SemVer `vX.Y.Z` (no leading zeros, no suffix) and the tagged commit is on `origin/main`.
+2. **ci-gate**: fails unless the caller's CI workflow has a successful `push` run for the tagged commit
+   (it waits up to ~25 minutes if that run is still in progress). Tests are not repeated at release time.
+3. **build**: matrix on native runners (`ubuntu-24.04` for amd64, `ubuntu-24.04-arm` for arm64; no QEMU).
+   Each platform is built with `APP_VERSION` and `GIT_COMMIT` build args and OCI labels, scanned with a
+   **blocking** Trivy scan (CRITICAL/HIGH with a fix), and only then pushed to GHCR by digest.
+4. **merge**: `docker buildx imagetools create` publishes `:X.Y.Z` and `:latest` as one multi-arch manifest.
+5. **github-release**: `gh release create --generate-notes --verify-tag`.
+6. **deploy**: environment `production`; calls the Dokploy webhook with a GitHub-style payload. Skipped with a
+   warning when the secret is empty.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `image` | required | Full name, e.g. `ghcr.io/gymhub-org/gymhub-backend` |
+| `context` | `.` | Build context |
+| `dockerfile` | `Dockerfile` | Dockerfile path from the repository root |
+| `title` | repository name | `org.opencontainers.image.title` |
+| `description` | omitted | `org.opencontainers.image.description` |
+| `ci-workflow` | `ci.yml` | Caller CI workflow file checked by `ci-gate` |
+
+| Secret | Required | Meaning |
+|---|---|---|
+| `DOKPLOY_WEBHOOK_URL` | no | Dokploy deploy webhook. Pass it as a repository (or organization) secret |
+
+Requirements on the caller:
+
+- The CI workflow must run on every push to `main` (jobs can be skipped by `changes`, the run itself must exist and
+  succeed). Otherwise `ci-gate` cannot find a green run.
+- The Dockerfile should accept the `APP_VERSION` and `GIT_COMMIT` build args.
+- The repository needs a `production` environment (can be empty) for the `deploy` job.
+
+## Caller examples
+
+Replace `@main` with a SHA to pin. The `changes` and `ci-ok` jobs below are a sketch: keep the version each
+repository already has.
+
+### Backend `ci.yml`
+
+```yaml
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: filter
+        uses: dorny/paths-filter@v3   # pin to a SHA in the real file
+        with:
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!**/*.md'
+
+  commits:
+    if: github.event_name == 'pull_request'
+    uses: gymhub-org/.github/.github/workflows/reusable-conventional-commits.yml@main
+    permissions:
+      contents: read
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: gymhub-org/.github/.github/workflows/reusable-python-checks.yml@main
+    permissions:
+      contents: read
+
+  trivy-fs:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: gymhub-org/.github/.github/workflows/reusable-trivy-fs.yml@main
+    permissions:
+      contents: read
+      security-events: write
+
+  docker:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: gymhub-org/.github/.github/workflows/reusable-docker-ci.yml@main
+    with:
+      image-name: gymhub-backend
+    permissions:
+      contents: read
+
+  ci-ok:
+    if: always()
+    needs: [commits, test, trivy-fs, docker]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fail if any required job failed or was cancelled
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'; then exit 1; fi
+```
+
+### Frontend `ci.yml`
+
+Same skeleton as the backend. The frontend has no Python, so it keeps its own Node job (lint, typecheck, test,
+build) and calls the other three workflows:
+
+```yaml
+  build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      # setup-node, npm ci, lint, tsc, test, build (unchanged)
+
+  docker:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: gymhub-org/.github/.github/workflows/reusable-docker-ci.yml@main
+    with:
+      image-name: gymhub-frontend
+    permissions:
+      contents: read
+```
+
+### AI `ci.yml`
+
+Two Python packages, one image built from `ai-server/Dockerfile` with context `.`. Call the Python checks once per
+package with a matrix:
+
+```yaml
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [ai-server, gymhub-mcp]
+    uses: gymhub-org/.github/.github/workflows/reusable-python-checks.yml@main
+    with:
+      working-directory: ${{ matrix.package }}
+      python-version: '3.11'
+      requirements: requirements-dev.txt
+    permissions:
+      contents: read
+
+  docker:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: gymhub-org/.github/.github/workflows/reusable-docker-ci.yml@main
+    with:
+      image-name: gymhub-ai
+      context: .
+      dockerfile: ai-server/Dockerfile
+    permissions:
+      contents: read
+```
+
+### `release.yml` (all repositories)
+
+```yaml
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    uses: gymhub-org/.github/.github/workflows/reusable-release-image.yml@main
+    with:
+      image: ghcr.io/gymhub-org/gymhub-backend   # gymhub-frontend / gymhub-ai
+      # gymhub-ai: dockerfile: ai-server/Dockerfile
+      title: GymHub Backend
+      description: GymHub REST API
+    secrets:
+      DOKPLOY_WEBHOOK_URL: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
+    permissions:
+      contents: write
+      packages: write
+      actions: read
+```
+
+## Maintaining these workflows
+
+- Every third-party action is pinned to a commit SHA with a `# vX.Y.Z` comment; Dependabot
+  (`.github/dependabot.yml`) opens weekly updates.
+- `lint.yml` runs [actionlint](https://github.com/rhysd/actionlint) on every change under `.github/`.
+- Changes land on `main` for every caller at once. Test non-trivial changes from a caller branch by pointing
+  `uses:` at this repository's branch (`@my-branch`) first.
+- The release workflow can only be fully exercised by pushing a real `vX.Y.Z` tag in a caller.
