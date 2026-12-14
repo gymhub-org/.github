@@ -11,8 +11,29 @@ Everything that is specific to one repository stays in the caller:
 - the **`ci-ok` aggregator** (the single required status check for branch protection),
 - the **triggers** and **`concurrency`** settings.
 
-Callers reference the workflows by branch: `gymhub-org/.github/.github/workflows/<file>@main`.
-Pin to a commit SHA instead if you want a caller to be immune to changes here.
+Callers pin the workflows to a commit SHA of this repository
+(`gymhub-org/.github/.github/workflows/<file>@<sha>`); Dependabot proposes the bumps.
+
+## Flow
+
+Every trigger has one responsibility, so the same code is never tested or built twice:
+
+| Trigger | What runs |
+|---|---|
+| Pull request to `main` | Conventional Commits, lint + tests and Trivy fs (skipped for documentation-only changes), Docker build + report-only Trivy image scan (only when the Dockerfile, dependencies or `docker/**` change), `ci-ok` |
+| Push (merge) to `main` | Nothing |
+| Tag `vX.Y.Z` on `main` | Native multi-arch build, blocking Trivy scan, publish to GHCR, GitHub Release, Dokploy deploy |
+
+What makes skipping CI on `main` safe is the **branch rule on `main`** of every caller:
+
+- pull request required,
+- required status check `ci-ok`,
+- **"Require branches to be up to date before merging"**.
+
+GitHub blocks the merge of a pull request that does not contain the latest `main` and offers
+"Update branch"; CI then runs again on the combined code. So `main` only ever contains code whose `ci-ok`
+passed on top of the previous `main`, also when several pull requests are merged without a tag in between,
+and the release does not re-run the tests.
 
 ## Permissions
 
@@ -26,7 +47,7 @@ raise them. The caller job that has `uses:` must therefore grant what the workfl
 | `reusable-python-checks.yml` | `contents: read` |
 | `reusable-trivy-fs.yml` | `contents: read`, `security-events: write` |
 | `reusable-docker-ci.yml` | `contents: read` |
-| `reusable-release-image.yml` | `contents: write`, `packages: write`, `actions: read` |
+| `reusable-release-image.yml` | `contents: write`, `packages: write` |
 
 ## Workflows
 
@@ -65,8 +86,8 @@ code scanning as SARIF; the upload is non-blocking (private repositories need Gi
 ### `reusable-docker-ci.yml`
 
 Builds the image for `linux/amd64` (`load: true`, no push) and runs a report-only Trivy image scan.
-The GHA cache scope is `<image-name>-amd64`, the same scope the release build uses, so a release can
-reuse the cache built by CI on `main`.
+The GHA cache scope is `<image-name>-amd64`. Pull request caches are only visible to that pull request,
+so a tag build does not reuse them; release builds rely on their own per-platform cache.
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -79,14 +100,13 @@ reuse the cache built by CI on `main`.
 Run it from a workflow triggered by a `vX.Y.Z` tag push. Jobs, in order:
 
 1. **validate**: strict SemVer `vX.Y.Z` (no leading zeros, no suffix) and the tagged commit is on `origin/main`.
-2. **ci-gate**: fails unless the caller's CI workflow has a successful `push` run for the tagged commit
-   (it waits up to ~25 minutes if that run is still in progress). Tests are not repeated at release time.
-3. **build**: matrix on native runners (`ubuntu-24.04` for amd64, `ubuntu-24.04-arm` for arm64; no QEMU).
+   Tests are not repeated: the branch rule on `main` already guarantees the commit passed `ci-ok` (see Flow).
+2. **build**: matrix on native runners (`ubuntu-24.04` for amd64, `ubuntu-24.04-arm` for arm64; no QEMU).
    Each platform is built with `APP_VERSION` and `GIT_COMMIT` build args and OCI labels, scanned with a
    **blocking** Trivy scan (CRITICAL/HIGH with a fix), and only then pushed to GHCR by digest.
-4. **merge**: `docker buildx imagetools create` publishes `:X.Y.Z` and `:latest` as one multi-arch manifest.
-5. **github-release**: `gh release create --generate-notes --verify-tag`.
-6. **deploy**: environment `production`; calls the Dokploy webhook with a GitHub-style payload. Skipped with a
+3. **merge**: `docker buildx imagetools create` publishes `:X.Y.Z` and `:latest` as one multi-arch manifest.
+4. **github-release**: `gh release create --generate-notes --verify-tag`.
+5. **deploy**: environment `production`; calls the Dokploy webhook with a GitHub-style payload. Skipped with a
    warning when the secret is empty.
 
 | Input | Default | Meaning |
@@ -96,7 +116,6 @@ Run it from a workflow triggered by a `vX.Y.Z` tag push. Jobs, in order:
 | `dockerfile` | `Dockerfile` | Dockerfile path from the repository root |
 | `title` | repository name | `org.opencontainers.image.title` |
 | `description` | omitted | `org.opencontainers.image.description` |
-| `ci-workflow` | `ci.yml` | Caller CI workflow file checked by `ci-gate` |
 
 | Secret | Required | Meaning |
 |---|---|---|
@@ -104,14 +123,13 @@ Run it from a workflow triggered by a `vX.Y.Z` tag push. Jobs, in order:
 
 Requirements on the caller:
 
-- The CI workflow must run on every push to `main` (jobs can be skipped by `changes`, the run itself must exist and
-  succeed). Otherwise `ci-gate` cannot find a green run.
+- `main` must have the branch rule described in Flow (`ci-ok` required, branches up to date).
 - The Dockerfile should accept the `APP_VERSION` and `GIT_COMMIT` build args.
 - The repository needs a `production` environment (can be empty) for the `deploy` job.
 
 ## Caller examples
 
-Replace `@main` with a SHA to pin. The `changes` and `ci-ok` jobs below are a sketch: keep the version each
+Replace `@main` with the pinned SHA. The `changes` and `ci-ok` jobs below are a sketch: keep the version each
 repository already has.
 
 ### Backend `ci.yml`
@@ -122,15 +140,13 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   changes:
@@ -140,16 +156,19 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      docker: ${{ steps.filter.outputs.docker }}
     steps:
-      - uses: actions/checkout@v5
       - id: filter
-        uses: dorny/paths-filter@v3   # pin to a SHA in the real file
+        uses: dorny/paths-filter@v4   # pin to a SHA in the real file
         with:
+          predicate-quantifier: every
           filters: |
             code:
               - '**'
               - '!docs/**'
               - '!**/*.md'
+            docker:
+              - '{Dockerfile,.dockerignore,requirements*.txt,docker/**,.github/workflows/**}'
 
   commits:
     if: github.event_name == 'pull_request'
@@ -174,7 +193,7 @@ jobs:
 
   docker:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.docker == 'true'
     uses: gymhub-org/.github/.github/workflows/reusable-docker-ci.yml@main
     with:
       image-name: gymhub-backend
@@ -182,8 +201,9 @@ jobs:
       contents: read
 
   ci-ok:
+    name: ci-ok
     if: always()
-    needs: [commits, test, trivy-fs, docker]
+    needs: [changes, commits, test, trivy-fs, docker]
     runs-on: ubuntu-24.04
     steps:
       - name: Fail if any required job failed or was cancelled
@@ -210,7 +230,7 @@ build) and calls the other three workflows:
 
   docker:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.docker == 'true'   # Dockerfile, package*.json, docker/**, workflows
     uses: gymhub-org/.github/.github/workflows/reusable-docker-ci.yml@main
     with:
       image-name: gymhub-frontend
@@ -241,7 +261,7 @@ package with a matrix:
 
   docker:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.docker == 'true'   # ai-server/Dockerfile, requirements, workflows
     uses: gymhub-org/.github/.github/workflows/reusable-docker-ci.yml@main
     with:
       image-name: gymhub-ai
@@ -280,7 +300,6 @@ jobs:
     permissions:
       contents: write
       packages: write
-      actions: read
 ```
 
 ## Maintaining these workflows
@@ -288,6 +307,6 @@ jobs:
 - Every third-party action is pinned to a commit SHA with a `# vX.Y.Z` comment; Dependabot
   (`.github/dependabot.yml`) opens weekly updates.
 - `lint.yml` runs [actionlint](https://github.com/rhysd/actionlint) on every change under `.github/`.
-- Changes land on `main` for every caller at once. Test non-trivial changes from a caller branch by pointing
-  `uses:` at this repository's branch (`@my-branch`) first.
+- Callers pin a SHA, so a change here reaches a caller only when its pin is bumped. Test non-trivial changes
+  from a caller branch by pointing `uses:` at this repository's branch (`@my-branch`) first.
 - The release workflow can only be fully exercised by pushing a real `vX.Y.Z` tag in a caller.
