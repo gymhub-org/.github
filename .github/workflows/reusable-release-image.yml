@@ -1,0 +1,324 @@
+# Reusable: release an image from a vX.Y.Z tag.
+# validate -> ci-gate -> build (native amd64 + arm64, blocking Trivy scan, push by digest)
+#          -> merge (multi-arch :X.Y.Z + :latest) -> github-release -> deploy (Dokploy webhook).
+# The caller must be triggered by `push: tags: ['v*.*.*']` and grant
+# `contents: write`, `packages: write` and `actions: read`. See docs/ci-cd.md.
+name: Reusable - Release image
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Full image name, for example ghcr.io/gymhub-org/gymhub-backend.
+        type: string
+        required: true
+      context:
+        description: Docker build context.
+        type: string
+        default: .
+      dockerfile:
+        description: Path to the Dockerfile, relative to the repository root.
+        type: string
+        default: Dockerfile
+      title:
+        description: Value of the org.opencontainers.image.title label (defaults to the repository name).
+        type: string
+        default: ''
+      description:
+        description: Value of the org.opencontainers.image.description label (omitted when empty).
+        type: string
+        default: ''
+      ci-workflow:
+        description: File name of the caller's CI workflow that must have passed for the tagged commit.
+        type: string
+        default: ci.yml
+    secrets:
+      DOKPLOY_WEBHOOK_URL:
+        description: Dokploy deploy webhook. When empty, the deploy job is skipped with a warning.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      # Full history so the tagged commit can be compared with origin/main.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Check semver and branch
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [[ "$REF_TYPE" != "tag" ]]; then
+            echo "::error::This workflow only runs for tag pushes (got $REF_TYPE '$TAG')."
+            exit 1
+          fi
+          # Strict SemVer core: digits only, no leading zeros, no suffixes.
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Tag '$TAG' is not a valid version tag vX.Y.Z (no leading zeros, no suffixes)."
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag '$TAG' points to $GITHUB_SHA, which is not on main."
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  # The tagged commit must already have a green CI run on main (replaces re-running the tests here).
+  ci-gate:
+    name: CI gate
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Require a successful CI push run for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_WORKFLOW: ${{ inputs.ci-workflow }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions/workflows/$CI_WORKFLOW/runs"
+          # Wait (up to ~25 min) while the CI run of the push to main is still going.
+          for attempt in $(seq 1 50); do
+            ok=$(gh api "$api?head_sha=$GITHUB_SHA&event=push&status=success" --jq '.total_count')
+            if [[ "$ok" -gt 0 ]]; then
+              echo "CI passed for $GITHUB_SHA."
+              exit 0
+            fi
+            pending=0
+            for state in queued in_progress waiting pending requested; do
+              n=$(gh api "$api?head_sha=$GITHUB_SHA&event=push&status=$state" --jq '.total_count')
+              pending=$((pending + n))
+            done
+            if [[ "$pending" -eq 0 ]]; then
+              echo "::error::No successful '$CI_WORKFLOW' push run found for $GITHUB_SHA. Wait for CI on main to pass before tagging."
+              exit 1
+            fi
+            echo "CI is still running for $GITHUB_SHA (attempt $attempt); waiting 30s..."
+            sleep 30
+          done
+          echo "::error::Timed out waiting for '$CI_WORKFLOW' to finish for $GITHUB_SHA."
+          exit 1
+
+  build:
+    name: Build and scan (${{ matrix.slug }})
+    needs: [validate, ci-gate]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            slug: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            slug: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Compute labels and cache scope
+        id: vars
+        env:
+          IMAGE: ${{ inputs.image }}
+          TITLE: ${{ inputs.title }}
+          DESCRIPTION: ${{ inputs.description }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          SLUG: ${{ matrix.slug }}
+        run: |
+          {
+            echo 'labels<<LABELS_EOF'
+            echo "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+            echo "org.opencontainers.image.revision=${GITHUB_SHA}"
+            echo "org.opencontainers.image.version=${VERSION}"
+            echo "org.opencontainers.image.title=${TITLE:-${GITHUB_REPOSITORY#*/}}"
+            if [[ -n "$DESCRIPTION" ]]; then
+              echo "org.opencontainers.image.description=${DESCRIPTION}"
+            fi
+            echo 'LABELS_EOF'
+            # Same scope as reusable-docker-ci.yml, so the release reuses the CI cache for amd64.
+            echo "scope=${IMAGE##*/}-${SLUG}"
+          } >> "$GITHUB_OUTPUT"
+
+      # Built into the local Docker daemon first so it can be scanned before anything is pushed.
+      - name: Build image (not pushed yet)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          load: true
+          push: false
+          tags: scan-candidate:${{ github.sha }}-${{ matrix.slug }}
+          build-args: |
+            APP_VERSION=${{ needs.validate.outputs.version }}
+            GIT_COMMIT=${{ github.sha }}
+          labels: ${{ steps.vars.outputs.labels }}
+          cache-from: type=gha,scope=${{ steps.vars.outputs.scope }}
+          cache-to: type=gha,mode=max,scope=${{ steps.vars.outputs.scope }}
+
+      # Blocking: fails on CRITICAL/HIGH vulnerabilities that already have a fix.
+      - name: Trivy image scan (blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: scan-candidate:${{ github.sha }}-${{ matrix.slug }}
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Same layers as the scanned build, served from the cache. Pushed by digest only;
+      # the merge job assembles the tags.
+      - name: Push image by digest
+        id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            APP_VERSION=${{ needs.validate.outputs.version }}
+            GIT_COMMIT=${{ github.sha }}
+          labels: ${{ steps.vars.outputs.labels }}
+          cache-from: type=gha,scope=${{ steps.vars.outputs.scope }}
+          outputs: type=image,name=${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digests-${{ matrix.slug }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Publish multi-arch manifest
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Create manifest list with :X.Y.Z and :latest
+        env:
+          IMAGE: ${{ inputs.image }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          refs=()
+          for digest in *; do refs+=("${IMAGE}@sha256:${digest}"); done
+          if [[ "${#refs[@]}" -ne 2 ]]; then
+            echo "::error::Expected 2 platform digests (amd64, arm64), found ${#refs[@]}."
+            exit 1
+          fi
+          docker buildx imagetools create -t "${IMAGE}:${VERSION}" -t "${IMAGE}:latest" "${refs[@]}"
+
+      - name: Inspect manifest
+        env:
+          IMAGE: ${{ inputs.image }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: docker buildx imagetools inspect "${IMAGE}:${VERSION}"
+
+  github-release:
+    name: GitHub Release
+    needs: [validate, merge]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create release with generated notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          --repo "$GITHUB_REPOSITORY"
+          --title "$GITHUB_REF_NAME"
+          --generate-notes
+          --verify-tag
+
+  # Tells Dokploy to pull the freshly published :latest image and restart the app.
+  # Runs only after the image passed the blocking Trivy scan, was pushed and the GitHub Release exists.
+  # Skipped (with a warning) when the DOKPLOY_WEBHOOK_URL secret is not passed.
+  deploy:
+    name: Deploy to Dokploy
+    needs: [merge, github-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    environment: production
+    steps:
+      - name: Trigger Dokploy deployment webhook
+        env:
+          DOKPLOY_WEBHOOK_URL: ${{ secrets.DOKPLOY_WEBHOOK_URL }}
+        run: |
+          if [ -z "$DOKPLOY_WEBHOOK_URL" ]; then
+            echo "::warning::DOKPLOY_WEBHOOK_URL is not set; skipping deployment."
+            exit 0
+          fi
+          # Dokploy titles a webhook deployment "NEW CHANGES" unless the request
+          # looks like a git provider event. A GitHub-style payload makes the
+          # deployment list show the released tag (vX.Y.Z) and commit instead.
+          payload=$(jq -n \
+            --arg message "$GITHUB_REF_NAME" \
+            --arg id "$GITHUB_SHA" \
+            '{head_commit: {id: $id, message: $message}}')
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            --retry 3 --retry-all-errors \
+            -X POST "$DOKPLOY_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -H "X-GitHub-Event: push" \
+            --data "$payload"

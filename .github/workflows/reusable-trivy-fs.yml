@@ -1,0 +1,54 @@
+# Reusable: Trivy filesystem scan, report only (never fails the caller), SARIF to code scanning.
+# See docs/ci-cd.md. The caller job must grant `security-events: write`.
+name: Reusable - Trivy filesystem scan
+
+on:
+  workflow_call:
+    inputs:
+      scan-ref:
+        description: Path to scan, relative to the repository root.
+        type: string
+        default: .
+      severity:
+        description: Comma-separated severities to report.
+        type: string
+        default: CRITICAL,HIGH
+
+permissions:
+  contents: read
+
+jobs:
+  trivy-fs:
+    name: Trivy filesystem scan (report only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # Pinned to a commit: this action runs third-party code with access to the job token.
+      - name: Scan dependencies, secrets and misconfigurations
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: ${{ inputs.scan-ref }}
+          scanners: vuln,secret,misconfig
+          severity: ${{ inputs.severity }}
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-fs.sarif
+          exit-code: '0'
+
+      # Code scanning is free for public repositories; the step is non-blocking elsewhere
+      # (private repositories need GitHub Advanced Security, and fork PRs get a read-only token).
+      - name: Upload SARIF to code scanning
+        if: always() && hashFiles('trivy-fs.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs

@@ -1,0 +1,92 @@
+# Reusable: ruff + pytest for a Python package, with dependencies installed by uv.
+# See docs/ci-cd.md for inputs and the caller example.
+name: Reusable - Python checks
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory of the Python package, relative to the repository root.
+        type: string
+        default: .
+      python-version:
+        description: Python version (for example "3.11"). Takes precedence over python-version-file.
+        type: string
+        default: ''
+      python-version-file:
+        description: File with the Python version, relative to working-directory.
+        type: string
+        default: .python-version
+      requirements:
+        description: Space-separated requirements files, relative to working-directory.
+        type: string
+        default: requirements.txt requirements-dev.txt
+      ruff-args:
+        description: Arguments for `ruff check`.
+        type: string
+        default: .
+      pytest-args:
+        description: Arguments for pytest.
+        type: string
+        default: -q
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Resolve Python version
+        id: python
+        env:
+          VERSION: ${{ inputs.python-version }}
+          VERSION_FILE: ${{ inputs.python-version-file }}
+        run: |
+          if [[ -z "$VERSION" ]]; then
+            if [[ ! -f "$VERSION_FILE" ]]; then
+              echo "::error::Set the python-version input or provide '$VERSION_FILE' in ${{ inputs.working-directory }}."
+              exit 1
+            fi
+            VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: ${{ steps.python.outputs.version }}
+          enable-cache: true
+          cache-dependency-glob: ${{ inputs.working-directory }}/requirements*.txt
+
+      - name: Install dependencies
+        env:
+          REQUIREMENTS: ${{ inputs.requirements }}
+        run: |
+          args=()
+          for file in $REQUIREMENTS; do args+=(-r "$file"); done
+          uv venv
+          uv pip install "${args[@]}"
+
+      - name: Lint (ruff)
+        env:
+          RUFF_ARGS: ${{ inputs.ruff-args }}
+        run: |
+          # shellcheck disable=SC2086
+          uv run --no-sync ruff check $RUFF_ARGS
+
+      - name: Tests (pytest)
+        env:
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+        run: |
+          # shellcheck disable=SC2086
+          uv run --no-sync python -m pytest $PYTEST_ARGS
