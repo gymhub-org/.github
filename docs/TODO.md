@@ -38,12 +38,12 @@ GymHub now runs on a VPS with Dokploy, replacing Render, Vercel and Supabase:
 - [ ] **Shut down the old deployments** once the new one is confirmed: the Render services, the
   Vercel project and the Supabase project (keep a final `pg_dump` first). The Vercel GitHub
   integration still runs preview checks on every PR.
-- [ ] **Off-site database backups:** Dokploy's native Postgres backups to Backblaze B2 (S3
+- [x] **Off-site database backups:** Dokploy's native Postgres backups to Backblaze B2 (S3
   compatible). B2 gives 10 GB free and the account has no card, so going over the free tier blocks
   requests instead of billing: a hard zero-cost limit, which Oracle's pay-as-you-go Object Storage
   cannot give (budgets there only alert). Daily at 04:30, keeping the latest 14; the first run
   succeeded on 2026-12-16. Details in `propuestas/2026-12-16-copias-de-seguridad-bd.md` of `gymhub-tfg`.
-  - [ ] Restore test into a new, throwaway database (never over the real one), then delete it.
+  - [x] Restore test into a new, throwaway database on 2026-12-16: all 18 tables and row counts match.
 - [ ] **Public launch on `gymhub.ivansevill.com`**: homepage and privacy policy on the domain (Google
   requires them for the OAuth consent screen), OAuth redirect URIs, CORS and the frontend API URL.
 
