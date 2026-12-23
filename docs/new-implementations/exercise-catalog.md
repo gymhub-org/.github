@@ -1,16 +1,9 @@
 # Exercise catalog: global catalog, aliases, open library
 
-Status: **proposal, waiting for the owner's decisions (section 4)**. Written 2026-12-23.
+Status: **spec approved in principle; 12 decisions taken, 5 small open items (section 4, O1-O5)**. Written 2026-12-23.
 
-Decisions already taken (owner, 2026-12-23): **canonical exercise and muscle names are English**; names
-live in the **database** as translations keyed by item + locale (UI strings stay in the frontend i18n
-bundles); Spanish is the first translation and more languages must be cheap to add; an English-only
-library is acceptable; every user has a **language preference** that also drives the names written to
-their Google Calendar. Sections 2.3 and 4 (D3, D11) apply them.
-
-Goal: any user can use the same exercise catalog; the catalog stops depending on the owner's Google
-Calendar; the owner's past workouts keep working through aliases; an open exercise library becomes the
-standard catalog; set values are validated per unit; names are ready for ES/EN.
+Decisions 1-12 were taken by the owner on 2026-12-23 (section 4). Guiding principle: **as modular, simple and
+scalable as possible**.
 
 This spec is self-contained and shippable **with today's code layout** (no Alembic, no feature slices).
 It reconciles with the earlier [refactor plan](refactor-plan.md) in [section 5](#5-reconciliation-with-the-refactor-plan).
@@ -95,447 +88,380 @@ Paths are relative to each repository's root. References point to `origin/main` 
 
 ## 2. Target model
 
+Guiding principle (owner): **as modular, simple and scalable as possible.** Concretely:
+
+1. One self-contained backend package, `app/catalog/`, with a narrow public interface, built like the existing
+   `app/health/` provider package. Nothing outside it imports its submodules.
+2. **One** name-resolution function, used by the REST API, the Calendar sync and (through REST) the MCP tools.
+3. Translations and aliases are **one plain table per entity**, not four.
+4. The open library sits behind a `CatalogSource` adapter, so a library can be swapped or added.
+5. The minimum of new tables and columns. Every item below is needed by a phase in section 3; anything
+   that no phase needs is explicitly **out of scope** (2.7).
+
 ### 2.0 What stays unchanged
 
-The schema is already mostly decoupled: `exercises` and `muscles` have **no `user_id`** (they are global),
-`workouts` belong to a user, `exercise_sets` link workout + exercise with one value per row. The coupling
-to the Calendar is in the **code paths** that create and match exercises (matching by unique `name`), not
-in the tables. So the model below is **additive**:
+The schema is already mostly decoupled: `exercises` and `muscles` have **no `user_id`** (global), `workouts`
+belong to a user, `exercise_sets` link workout + exercise with one value per row. The coupling to the Calendar
+is in the **code paths** that create and match exercises (by unique `name`), not in the tables. So the model is
+**additive**:
 
 | Table | Change |
 |---|---|
-| `workouts`, `fitbit_data`, `sleep_logs`, `daily_health`, `weight_logs`, `chat_*`, `user_feedback`, `user_tokens` | **Unchanged** (`user_tokens` keeps the Calendar fields; Calendar stays optional) |
-| `exercise_requests` | **Structure unchanged**; its meaning shrinks in Phase 5 (promotion queue) |
-| `exercise_sets` | Columns, types and FKs unchanged; **+1 nullable column** `original_exercise_id` |
-| `muscles` | `name` unchanged (legacy Spanish key) until the cleanup; **+ `slug`** |
-| `exercises` | `name`, `muscle_id`, media columns unchanged; **+ nullable columns** (slug, owner, creator, source, status, default unit, provenance) |
-| `users` | **+ nullable `locale`** |
-| New tables | `muscle_translations`, `muscle_aliases`, `exercise_translations`, `exercise_aliases`, `exercise_secondary_muscles`, `exercise_merge_log`, `catalog_candidate` (staging) |
+| `workouts`, `exercise_sets`, `fitbit_data`, `sleep_logs`, `daily_health`, `weight_logs`, `chat_*`, `user_feedback`, `user_tokens`, `exercise_requests` | **Unchanged** (columns, types, data). The only change near them is the FK rule of `exercise_sets.exercise_id` (Phase 3, 2.6). |
+| `muscles` | `name` unchanged; **+ `slug`** |
+| `exercises` | `name`, `muscle_id`, media columns unchanged; **+ `slug`, `source`, `source_id`, `status`, `default_unit`** |
+| `users` | **+ `locale`** |
+| New tables | `exercise_names`, `muscle_names` (and nothing else) |
 
-Nothing existing is dropped or retyped before Phase 3; the only constraint changes are in Phase 4
-(`exercises.name` uniqueness) and Phase 3e (cascades, section 2.5).
-
-### 2.1 Entities (additive)
+### 2.1 Entities
 
 ```
-users              + locale ('es' | 'en' | ... , NULL = not chosen)
+users          + locale            'es' | 'en' | ... ; NULL = not chosen yet
 
-muscles            + slug (unique, English kebab-case: chest, shoulders, back, abs, ...)
-muscle_translations(muscle_id, locale, name)                       PK(muscle_id, locale)
-muscle_aliases(id, muscle_id, alias, alias_normalized)             UNIQUE(alias_normalized)
-                   (replaces the hardcoded MUSCLE_ALIASES / _VALID_MUSCLES of calendar_utils.py)
+muscles        + slug              unique, English kebab-case: chest, shoulders, back, abs, ...
+muscle_names   (id, muscle_id, locale, name, normalized, kind)
 
-exercises          + slug (unique)          stable identity, never shown
-                   + owner_id (NULL = global, else the user who owns a private exercise)
-                   + created_by_id (NULL = seed/import; the user who created it, kept after promotion)
-                   + source ('legacy' | 'seed' | 'free-exercise-db' | 'wger' | 'user')   + source_id
-                   + status ('active' | 'needs_review' | 'merged')  + merged_into_id
-                   + default_unit ('kg' | 'reps' | 's' | 'min')     the default measurement
-                   + license, license_author, source_url            provenance (Phase 4)
-                   name  (kept; becomes the canonical ENGLISH name, see below)
-exercise_translations(exercise_id, locale, name, description, status, source)   PK(exercise_id, locale)
-                   status = 'draft' | 'reviewed'; source = 'owner' | 'library' | 'machine'
-exercise_secondary_muscles(exercise_id, muscle_id)                 PK(both); optional, filled by the import
-
-exercise_aliases(id, exercise_id, alias, alias_normalized, locale NULL, scope, source, created_at)
-                   scope = '' for a global alias, else a user id (a personal alias)
-                   UNIQUE(scope, alias_normalized)
-
-exercise_sets      + original_exercise_id (NULL unless a mapping/merge moved the set; enables exact revert)
-exercise_merge_log(id, old_exercise_id, new_exercise_id, set_count, actor, created_at, reverted_at NULL)
+exercises      + slug              unique; stable identity, never shown
+               + source            'legacy' | 'free-exercise-db' | 'custom'
+               + source_id         id inside the source (NULL for legacy/custom)
+               + status            'active' | 'pending'    (pending = unknown name from a Calendar sync, 2.3)
+               + default_unit      'kg' | 'reps' | 's' | 'min'
+               name                kept; becomes the canonical ENGLISH name (compatibility copy of the `en` row)
+exercise_names (id, exercise_id, locale, name, normalized, kind)
+               kind = 'name' (the display name for that locale, at most one per exercise+locale)
+                    | 'alias' (any other accepted spelling, plural or synonym)
+               UNIQUE(exercise_id, locale, normalized)
 ```
 
-- **Identity** is `slug`; the **canonical name is English** and is stored twice on purpose: as the `en`
-  row of `exercise_translations` (data of record) and in `exercises.name` (compatibility copy that old
-  readers and the unique constraint keep using). Today `exercises.name` holds the owner's Spanish names:
-  Phase 1b copies it into the `es` translation (`status = 'reviewed'`, `source = 'owner'`) **and** adds it
-  as an alias; Phase 2b (owner-reviewed seed) writes the English name into `name` and the `en`
-  translation. Until then readers fall back to the legacy `name`. The unique constraint on `name` is
-  dropped in Phase 4 (libraries repeat names).
-- **Custom flag**: "custom" is derived, not stored: `source = 'user'` (created by a user) or
-  `owner_id IS NOT NULL` (still private). `created_by_id` survives a promotion to global.
-- **Secondary muscles** are optional metadata (`exercise_secondary_muscles`); `exercises.muscle_id` stays the
-  single primary group that analytics use. Nothing reads the secondary table until the UI wants it.
-- **Aliases** are the bridge from free text to identity. `alias_normalized` = Unicode casefold, accents
-  stripped, punctuation and hyphens turned into spaces, whitespace collapsed (`Press  de bánca.` ->
-  `press de banca`). Plurals and synonyms are **stored as aliases** (`dominada`, `dominadas`), never
-  derived by stemming.
-- **Resolver** (`resolve(text, user_id, locale) -> matched | ambiguous | unknown`), pure function:
-  1. personal alias of that user, then global alias (exact on `alias_normalized`);
-  2. exact normalized translation name in any locale;
-  3. otherwise `unknown`; a normalized text that points to two exercises is `ambiguous`.
-  **No fuzzy auto-match.** Fuzzy similarity is only used by the import report (Phase 4) to *propose*.
-- **Merged rows are kept** (`status = 'merged'`, `merged_into_id`), so a resolver hit on an old name
-  follows the pointer. Nothing is deleted by a merge; `standardize` stops deleting.
-- **Private vs global**: unknown names from any user become private exercises (`owner_id = user`,
-  `status = needs_review`); the user (or root, for promotion) maps them later. Private exercises are
-  visible only to their owner in `GET /exercises`.
-- **Per-user history mapping**: `exercise_sets.exercise_id` always points at a visible exercise; mapping a
-  private exercise onto a catalog exercise repoints that user's sets, stores `original_exercise_id`,
-  adds a personal alias, and writes a merge-log row. Revert = set `exercise_id = original_exercise_id`
-  for the rows of that log entry.
+- `normalized` = Unicode casefold, accents stripped, punctuation and hyphens turned into spaces, whitespace
+  collapsed (`Press  de bánca.` -> `press de banca`). Plurals and synonyms are **stored as aliases**; there is
+  no stemming and **no fuzzy auto-match**.
+- Different exercises **may** share a normalized text in different locales (that is what collisions are, 2.3).
+- "Custom" is `source = 'custom'` (an exercise not in any library). There is no owner column: private
+  per-user exercises are a later feature (2.7).
+- `exercises.name` keeps its unique constraint (no schema change to it). The library import keeps names unique
+  (the filtered library has no duplicate names; a collision with a custom exercise is resolved in the Phase 4a report).
+- Nothing in `exercise_sets` changes, so no history row is ever rewritten by a schema step.
 
-### 2.2 Set-value validation per unit
+### 2.2 The package `app/catalog/`
 
-Canonical units: `kg`, `reps`, `s`, `min`. They are the units the frontend, cardio and the MCP already
-produce (`reps`, not `rep`; see decision D8). Inbound aliases are normalized once in `app/set_values.py`
-(`rep`/`rp` -> `reps`, `seg`/`sec` -> `s`, `mins`/`minutes` -> `min`, `kgs` -> `kg`).
+```
+app/catalog/
+  __init__.py     PUBLIC API only (below)
+  models.py       ExerciseName, MuscleName (the package owns its tables)
+  names.py        normalize(), resolve_exercise(), resolve_muscle(), display_name()
+  source.py       CatalogSource (ABC) + CatalogEntry (dataclass), like health/provider.py + dto.py
+  sources/free_exercise_db.py   the adapter (muscle and unit mapping live here, nowhere else)
+  importer.py     run(db, source, dry_run=True) -> Report: link / create / leave custom
+  merge.py        merge(db, from_ids, into_id): repoint sets, keep the old names as aliases, delete the old row
+  translations.py load data/translations/<locale>.json into the names tables (idempotent)
+  migrations.py   apply_catalog_migrations(conn), called once from app/main.py
+  data/           free-exercise-db.json (filtered snapshot), translations/es.json, NOTICE
+```
 
-| Unit | Each piece (after splitting `45-50`) must be | Limits (proposal) |
+Public API (everything else is private to the package):
+
+```python
+resolve_exercise(db, text, *, locale, muscle_id=None) -> Resolution   # matched | ambiguous | unknown
+resolve_muscle(db, text) -> Resolution
+display_name(db, item, locale) -> str                                  # locale -> en -> exercises.name
+merge(db, from_ids, into_id) -> MergeReport
+class CatalogSource(ABC): name; entries() -> Iterable[CatalogEntry]
+```
+
+Callers: `app/routers/exercises.py`, `app/routers/workouts.py` (sync), `app/calendar_utils.py` (muscle tokens),
+`app/routers/exercise_requests.py`. The MCP tools and the frontend reach it **only through REST**
+(`GET /exercises/resolve`, below), so `gymhub-ai` never duplicates matching logic.
+
+### 2.3 Name resolution, languages and the Calendar
+
+**One function.** `resolve_exercise(db, text, locale, muscle_id)`:
+
+1. `n = normalize(text)`; collect exercises that have a name row with `normalized == n`.
+2. Look **first in the user's locale**; if exactly one exercise -> `matched`.
+3. If several, narrow by `muscle_id` (the muscle of the Calendar line); if one remains -> `matched`.
+4. If none in the user's locale, repeat over **all locales** (same narrowing).
+5. Still several -> `ambiguous` (never guessed). None -> `unknown`.
+
+`resolve_muscle` is the same over `muscle_names` (this replaces the hardcoded Spanish `_VALID_MUSCLES`,
+`MUSCLE_ALIASES` and title detection in `app/calendar_utils.py:7-62`; `pierna`/`legs` stays a small group
+alias per locale, declared in that locale's translation file, expanding to the four leg muscles).
+
+**API** (additive): `GET /exercises` and `/muscles` add `slug` and `display_name`; `name` stays (English once
+Phase 2 ran). `GET /exercises/resolve?text=&muscle=&lang=` returns `{status, exercise}` or `{status, candidates}`.
+Locale for a request: `?lang=` -> `users.locale` -> `Accept-Language` -> `en`.
+
+**User language** (decision 3): chosen in **Settings** (`PUT /users/me/locale`); the initial value is the
+**Google account locale** read at first login when the OAuth response includes it (optional), otherwise `NULL`
+(requests then use `Accept-Language`, then `en`). The migration sets `locale = 'es'` for existing users,
+because every Calendar description already written is Spanish.
+
+**Calendar write-back** (`generate_calendar_description`, `app/calendar_utils.py:274-340`): exercise and
+muscle names use the **user's language** (`display_name`). Fixed words stay exactly as today and are **not
+localized** because the parser depends on them: the `[GymHub]` tag, the ` - ` separator, completion marks,
+canonical units and the `[Fitbit]` block keys (`Calorias`, `FC Media`, `Duracion`, `Actividad`, `AZM ...`).
+
+**Calendar parsing** is language-agnostic through the two resolvers. The event filter that today requires a
+Spanish muscle word (`workouts.py:829-830`) uses `resolve_muscle` too.
+
+**Unknown names** (decision 9): a line whose exercise is `unknown` is **not** created as a catalog exercise.
+It creates a row with `status = 'pending'`, `source = 'custom'`, the line's muscle, the raw text as its `en`
+name and the sets attached to it, so **the sets are kept** and the next write-back still prints the line. The
+same text from any user resolves to the same pending row (no duplicates). Pending exercises are **not listed**
+in `GET /exercises` pickers; root sees them in the "pending mapping" list and either **approves** (becomes an
+active custom exercise) or **merges** them into a library exercise (`merge`, which keeps the raw text as an
+alias, so the Calendar line still matches). An unknown **muscle** token is skipped as today.
+An `ambiguous` line is skipped and reported, existing sets are kept (existing `keep_existing_sets` rule,
+`workouts.py:946-960`).
+
+**Changing language** (decision 4): events already written are **not rewritten**. They keep parsing because
+parsing reads any language and alias; they take the new language only when that workout is next edited or
+pushed. A mixed-language Calendar is valid. An explicit "rewrite my events in my current language" button is a
+later, optional feature (2.7).
+
+### 2.4 Translations (decision 10)
+
+- Source of truth is a **reviewable file in the repo**, one per language: `app/catalog/data/translations/<locale>.json`
+  with `exercises: {slug: {name, aliases[]}}`, `muscles: {slug: {name, aliases[]}}` and `muscle_groups`.
+  English names come from the library adapter and need no file.
+- `scripts/generate_translations.py --locale es` fills **only the missing slugs** offline (the owner's
+  existing names first, then a one-off machine-generated batch) and writes the file. A human reviews it as a
+  normal PR diff. It is run once per language, not at request time.
+- `translations.load()` upserts rows into the names tables at startup: it **adds or updates** the rows named in
+  the file and **never deletes** rows, so aliases added by `merge` or the pending flow survive.
+- Machine names are also registered as aliases, so Calendar lines in that language match before review.
+- **A new language = a new file** + one entry in the supported-locales constant + the frontend UI bundle. No
+  schema change, no change to the resolver. Descriptions/instructions are not translated (out of scope, 2.7).
+- Exercise and muscle **names live in the DB**; **every other text lives in the frontend i18n bundles**.
+
+### 2.5 Set-value validation per unit (decision 11)
+
+Canonical units: `kg`, `reps`, `s`, `min` (what the frontend, cardio and the MCP already produce). Inbound
+aliases are normalized once in `app/set_values.py` (`rep` -> `reps`, `seg`/`sec` -> `s`, `mins` -> `min`, `kgs` -> `kg`).
+
+| Unit | Each piece (after splitting `45-50`) must be | Limit (proposal) |
 |---|---|---|
-| `kg` | finite number >= 0, decimal comma or apostrophe accepted (existing rule) | <= 1000 |
-| `reps` | **integer** >= 0 (`12.5` is rejected) | <= 1000 |
+| `kg` | finite number >= 0 (decimal comma or apostrophe accepted, existing rule) | <= 1000 |
+| `reps` | **integer** >= 0 (`12.5` rejected) | <= 1000 |
 | `s` | finite number >= 0 | <= 86400 |
 | `min` | finite number >= 0 | <= 1440 |
 
-- `0` stays valid for every unit: it is how a completed set without a load is stored today.
-- REST (`POST/PUT /workouts`): unknown unit or invalid piece -> **422** (extends the validator at
-  `app/schemas.py:62-69`). The Calendar import stays **tolerant**: an invalid piece counts as an
-  unrecognised line, never fails the sync, and existing sets are kept (existing behaviour,
-  `app/routers/workouts.py:922-935`).
-- **Existing rows are not rewritten.** A report script lists rows that would be invalid today; the owner
-  decides case by case. Analytics already ignores non-numeric values.
-- `exercises.default_unit` lets the UI and the MCP pick the unit instead of hardcoding `"kg"`; it is
-  advice, not a restriction.
+- `0` stays valid for every unit (stored today for a completed set without load).
+- REST (`POST/PUT /workouts`): unknown unit or invalid piece -> **422** (extends `app/schemas.py:62-69`). The
+  Calendar import stays **tolerant**: an invalid piece counts as an unrecognised line and existing sets are
+  kept (`app/routers/workouts.py:922-935`).
+- **Existing rows are never rewritten**; a read-only report lists rows that would be invalid today.
+- `exercises.default_unit` is advice for the UI and the MCP (replacing the hardcoded `"kg"`). It is filled from
+  the library (cardio -> `min`, `body only` -> `reps`, else `kg`) and, for existing exercises, from the **most
+  used unit of their sets**.
 
-### 2.3 Names, languages and the Calendar
+### 2.6 Cascades (decision 12)
 
-**Split of responsibilities.** Exercise and muscle **names and descriptions are data** (tables above).
-**Every other text** (buttons, errors, labels) stays in the frontend i18n bundles of the i18n phase.
+Today `Muscle -> Exercise -> ExerciseSet` is `ON DELETE CASCADE` in the database (`app/models.py:91,108`, plus
+ORM `cascade="all, delete-orphan"` on `Exercise.sets`) and **only the API** protects it with a 409
+(`app/routers/exercises.py:182-228`). Any other deletion path would silently remove **every user's sets**.
 
-**Language preference.** There is no `User.locale` today. Resolution order for a request:
-`?lang=` -> `users.locale` -> `Accept-Language` -> `en`. `users.locale` is set by, in this order:
-(1) the user's choice in Settings; (2) on **first login**, the Google profile `locale` when the OAuth
-response has one (it is optional), mapped to a supported locale; (3) otherwise stays `NULL`. The migration
-sets `locale = 'es'` for **existing** users: every Calendar description already written is Spanish, so
-their behaviour does not change. The same column is the one the refactor plan's i18n phase needs
-(`users.locale`); whichever PR lands first creates it.
+**Change it**: `exercises.muscle_id` and `exercise_sets.exercise_id` become `ON DELETE RESTRICT` and the ORM
+relationship stops cascading to sets. `exercise_sets.workout_id` and everything under `users` **stay
+`CASCADE`** (deleting a workout or an account still removes its sets). The API 409 stays as the friendly first
+guard. `reset-all` already deletes sets first and is removed in Phase 5. On PostgreSQL this drops and
+re-creates two FK constraints (real names from the pre-flight `\d exercises`, `\d exercise_sets`); SQLite does not
+enforce FKs by default, so a dedicated test turns `PRAGMA foreign_keys=ON`.
 
-**API contract** (additive): every exercise and muscle carries `slug`, `name` (canonical English once Phase 2b
-ran; legacy value before) and `display_name` for the resolved locale. Fallback chain per item:
-`requested locale -> en -> name`. `description` follows the same chain. The AI/MCP use `slug` plus
-`display_name` and answer in the user's language.
+### 2.7 Out of scope (no phase needs it)
 
-**Calendar write-back** (`generate_calendar_description`, `app/calendar_utils.py:274-340`): exercise and
-muscle names are written in the **user's language** (`display_name`). Fixed words stay as they are today
-and are **not localized**, because the parser depends on them and localizing them would multiply parsers:
-the `[GymHub]` tag, the ` - ` separator, completion marks, canonical units (`kg`, `reps`, `s`, `min`) and
-the `[Fitbit]` block keys (`Calorias`, `FC Media`, `Duracion`, `Actividad`, `AZM ...`).
+Private per-user exercises and `owner_id`; a merge log and exact-revert columns (rollback is the `pg_dump` plus
+the JSON report of the mapping script); secondary muscles; a staging table for import candidates; per-entry
+licence columns; translated descriptions; the "rewrite my events" button; a second library adapter;
+extra muscles beyond the 10. Each can be added later without changing what is built here.
 
-**Calendar parsing** is **language-agnostic**:
+### 2.8 Muscle taxonomy
 
-- Muscle token: resolved through `muscle_aliases` + `muscle_translations` of **any** locale (replacing the
-  hardcoded Spanish `_VALID_MUSCLES`, `MUSCLE_ALIASES` and the title detection `_muscles_from_title`;
-  the event filter `any(m in desc.lower() for m in muscle_map)` at `app/routers/workouts.py:829-830` too).
-  `pierna`/`legs` stays a group alias expanding to the four leg muscles.
-- Exercise token: the resolver (2.1) with the line's muscle as a filter. Order: personal alias of the user ->
-  names/aliases in the **user's locale** -> names/aliases in **any other locale**.
-- **Collisions**: the user's locale always wins. A text found only in other locales and mapping to one
-  exercise is accepted. A text that maps to **several** exercises (the same string meaning different things
-  in two languages) is first narrowed by the line's muscle; if still more than one it is `ambiguous`: the line
-  counts as unrecognised, existing sets are kept (existing `keep_existing_sets` rule,
-  `workouts.py:946-960`), and it is reported, **never guessed**.
-- **When a user changes language**: events already written are **left as they are**. They keep parsing
-  (any-locale matching) and are rewritten in the new language only when that workout is next edited or
-  pushed. Rewriting everything on a language change would cost one Calendar API write per event
-  (quota, partial failures) and overwrite text the user may have edited. An explicit "rewrite my events"
-  action can come later if wanted. A Calendar with mixed languages is therefore valid.
+Keep the **10 muscles as groups** (analytics, balance chart and the UI are built on them). The adapter maps the
+library's muscle strings onto them:
 
-**Producing translations** (hundreds of exercises, reviewable, repeatable):
+| GymHub muscle (slug) | free-exercise-db `primaryMuscles` | wger muscle id (for a future adapter) |
+|---|---|---|
+| pecho (`chest`) | `chest` | 4 |
+| hombro (`shoulders`) | `shoulders` | 2 |
+| triceps | `triceps` | 5 |
+| biceps | `biceps` | 1, 13 |
+| espalda (`back`) | `lats`, `middle back`, `lower back`, `traps` | 12, 9 |
+| abdomen (`abs`) | `abdominals` | 6, 14, 3 |
+| gluteos (`glutes`) | `glutes` | 8 |
+| femoral (`hamstrings`) | `hamstrings` | 11 |
+| cuadriceps (`quadriceps`) | `quadriceps` | 10 |
+| gemelos (`calves`) | `calves` | 7, 15 |
 
-1. The import (Phase 4) produces the English canonical catalog as `catalog/seed/<source>-YYYY-MM.json`
-   (slug, English name, muscle, equipment, source ids, licence).
-2. `scripts/translate_catalog.py --locale es` creates `catalog/translations/es.json` with one entry per
-   slug: `{slug, name, description?, status: "draft", source: "machine"}`. It fills what already exists first
-   (the owner's names: `reviewed`/`owner`; a library's own translations, if the chosen library has them:
-   `draft`/`library`) and generates only the **missing** entries in batches **offline, on the developer's
-   machine**, never at request time.
-3. A human reviews the file as a normal PR diff (a spreadsheet-sized JSON diff); reviewed entries are
-   flipped to `status: "reviewed"`.
-4. `scripts/seed_catalog.py` loads the files idempotently: upsert on `(exercise_id, locale)`; **a draft
-   never overwrites a reviewed row**. Drafts are served (a Spanish draft beats an English fallback for a
-   Spanish user) and shown with a filter in the admin so they get reviewed.
-5. Machine-generated names are also registered as aliases, so Calendar lines typed by users in that language
-   match even before review. Descriptions may stay English-only (fallback) until someone translates them.
-6. **Adding a locale** is: add the code to the supported-locales list (one constant, backend and frontend),
-   run step 2 for it, review (3), seed (4), add the frontend UI bundle. No schema change, no code change in
-   the resolver. Muscles are 10 rows, translated by hand in the same way.
+Unmapped (`forearms`, `adductors`, `abductors`, `neck`): **33 of the 713 filtered exercises**; the adapter skips
+them and lists them in the report (they can be added once a muscle exists for them). Nothing is silently dropped.
 
-### 2.4 Muscle taxonomy
+### 2.9 Library licence and evidence (decision 5, to confirm)
 
-Keep the **10 muscles as groups** (analytics, balance chart and the UI are built on them) and map library
-muscles onto them. Verified wger muscle list (15, `GET /api/v2/muscle/`, 2026-12-23):
+Decision 5 asks for the best English library with a free licence **and images**. Checked 2026-12-23:
 
-| GymHub muscle | wger muscle id (name) |
-|---|---|
-| pecho (chest) | 4 Pectoralis major |
-| hombro (shoulders) | 2 Anterior deltoid |
-| triceps | 5 Triceps brachii |
-| biceps | 1 Biceps brachii, 13 Brachialis |
-| espalda (back) | 12 Latissimus dorsi, 9 Trapezius |
-| abdomen (abs) | 6 Rectus abdominis, 14 Obliquus externus abdominis, 3 Serratus anterior |
-| gluteos | 8 Gluteus maximus |
-| femoral | 11 Biceps femoris |
-| cuadriceps | 10 Quadriceps femoris |
-| gemelos (calves) | 7 Gastrocnemius, 15 Soleus |
+| | free-exercise-db | wger |
+|---|---|---|
+| Data licence | **Unlicense** (public-domain dedication; the `LICENSE` file says "free and unencumbered software released into the public domain") for the JSON data | Creative Commons **per entry**: 830 CC-BY-SA 4.0, 132 CC-BY-SA 3.0, 26 CC0 (API field `license`) |
+| Attribution obligation for the data | **None legally**; we still ship `app/catalog/data/NOTICE` crediting the project and its upstream `wrkout/exercises.json` | **Yes**, per entry (author + licence + link), and share-alike on the redistributed data |
+| Images | **Not usable**: the README says not to assume they are public domain; open issue #13 has users reporting they resemble ExRx.net images (not FOSS) and the maintainer discussing replacing them with placeholders | 402 images over 290 exercises: licence per image, **104 without author, 46 AI-generated** |
+| Size / format | 897 exercises, one 1 MB JSON, no API | 988 exercises, public REST API (about 7 MB with all fields) |
+| Taxonomy | 17 muscle strings, maps to our 10 except 33 of 713 filtered entries | 15 muscles with ids, all map |
 
-Every wger primary muscle maps. The gap is **160 of 988 wger exercises with no primary muscle** (mostly
-`Legs` 40, `Arms` 39, `Back` 31, `Shoulders` 18, `Cardio` 17): they import as `needs_review`. free-exercise-db
-has 17 primary-muscle values: `abdominals`, `shoulders`, `chest`, `quadriceps`, `hamstrings`, `triceps`,
-`biceps`, `glutes`, `calves` map directly; `lats` 42, `middle back` 34, `lower back` 26 and `traps` 15 map to
-`espalda`; no group exists for `forearms` 25, `adductors` 14, `abductors` 8, `neck` 8 (**55 exercises**, imported as
-`needs_review`): see decision D5.
-
-### 2.5 Deletion rules and cascades
-
-Today the chain `Muscle -> Exercise -> ExerciseSet` is `ON DELETE CASCADE` **at the database level**
-(`app/models.py:91,108`, plus the ORM `cascade="all, delete-orphan"` on `Exercise.sets`), and only the API
-protects it with a 409 (`_raise_if_sets_use_exercises`, `app/routers/exercises.py:182-228`). Any other path
-that deletes a muscle or exercise (a script, a future endpoint, a bulk `delete()`) would silently delete
-**every user's sets**; `reset-all` does exactly that on purpose.
-
-**Recommendation: change it, in two steps.**
-
-- `exercises.muscle_id` and `exercise_sets.exercise_id` become `ON DELETE RESTRICT` (and the ORM relationship
-  stops cascading deletes to sets). `exercise_sets.workout_id` and everything under `users` **stay
-  `CASCADE`**: deleting a workout or an account must still remove its sets.
-- Rationale: with merged rows kept (2.1) and private exercises archived instead of deleted, no legitimate flow
-  needs a cascade through the catalog; the database becomes the second guard and the 409 stays the
-  friendly first one. `reset-all` already deletes sets first, so it keeps working (and is removed in Phase 5).
-- Applying it on PostgreSQL means dropping and re-creating the two FK constraints (`ALTER TABLE ... DROP
-  CONSTRAINT <name>`, `ADD CONSTRAINT ... ON DELETE RESTRICT`); the real constraint names come from the
-  pre-flight (`\d exercises`, `\d exercise_sets`). SQLite does not enforce FKs by default, so tests assert
-  the behaviour through the API and with `PRAGMA foreign_keys=ON` in a dedicated test.
-- It ships **after Phase 3** (PR 3e), when private-exercise deletion exists and the new rules are known.
+**Recommendation: adopt free-exercise-db for the data** (rule: the licence of the *data* is clear, no
+obligations, local snapshot, trivial adapter) **but not for images**: no library offers images that are both free
+**and** safe to redistribute today. Images keep coming from the existing YouTube/Pexels lookup (14-day retry),
+unchanged. If images matter later, a second adapter (`WgerSource`) can supply only images that have **both** a
+licence and an author, attributed in the UI, without touching anything else. Residual risk to accept: the data is
+declared Unlicense and "adapted from `wrkout/exercises.json`" (also Unlicense), but the upstream provenance of
+the text is not independently verified; a commenter on issue #13 found no sign of copied descriptions. This is my
+reading, not legal advice.
 
 ## 3. Phases
 
-Each phase is a set of PRs, one repository per PR, tests first (the project rule: coverage is not
-quality; CRUD read-back and not-allowed operations). Every phase is releasable on its own and leaves the
-app working if the next phase never ships.
+Each phase is a set of PRs, one repository per PR, **tests first** (the project rule: coverage is not quality;
+CRUD read-back and not-allowed operations). Every phase is releasable on its own, leaves the app working if the
+next phase never ships, and contains **nothing a later phase does not need**.
 
-### Migration mechanism (applies to every phase)
+### 3.0 Migration mechanism (every phase)
 
-There is **no Alembic**. `app/main.py` runs, on every start of the single `uvicorn` process
-(`Dockerfile:34`): `Base.metadata.create_all` (creates **new tables only**, `:25`), then
-`_add_column_if_missing` for each hardcoded `(table, column, type)` (`:36-45,62-76`, errors swallowed), then
-idempotent backfills (`:97-146`), then `seed_muscles` (`:189-190`). Rules for the catalog migrations:
+There is **no Alembic**. `app/main.py` runs, on every start of the single `uvicorn` process (`Dockerfile:34`):
+`Base.metadata.create_all` (creates **new tables only**, `:25`), `_add_column_if_missing` for each hardcoded
+`(table, column, type)` (`:36-45,62-76`, errors swallowed), idempotent backfills (`:97-146`), `seed_muscles`
+(`:189-190`). Rules:
 
-1. New tables come from the models (`create_all`); new columns are **nullable or have a default** and go
-   in `_COLUMN_MIGRATIONS`. No `NOT NULL` without a default; no constraint changes on existing tables
-   except the explicit one in Phase 4.
-2. Backfills live in one function `apply_catalog_migrations(conn)`, run after the columns exist, each step
-   **idempotent** (re-run = same state), in small transactions, logging `before/after` counts.
-3. Unique indexes are created **after** the backfill with `CREATE UNIQUE INDEX IF NOT EXISTS` (valid on
-   PostgreSQL and SQLite).
-4. During a rolling deploy two containers can start together: take a PostgreSQL advisory lock
-   (`pg_advisory_lock`) around the catalog migration, skipped on SQLite.
-5. The swallowed-exception pattern hides real failures; the catalog migrations log the error and **do not
-   continue** to the next step after a failure.
-6. Before every migration PR reaches production: `pg_dump` taken and restore-tested; the PR description
-   states the exact rollback.
-7. If the refactor plan's Alembic unit (B-29) lands first, the same steps become Alembic revisions;
-   the SQL does not change.
+1. New tables come from the models; new columns are **nullable or defaulted** and are listed in
+   `_COLUMN_MIGRATIONS`. No `NOT NULL` without a default.
+2. Backfills live in `catalog.migrations.apply_catalog_migrations(conn)`: **idempotent**, small transactions,
+   `before/after` counts logged, **stop at the first error** (the existing swallow-everything pattern hides failures).
+3. Unique indexes are created **after** the backfill with `CREATE UNIQUE INDEX IF NOT EXISTS`.
+4. PostgreSQL advisory lock around the catalog migration (two containers can overlap in a rolling deploy).
+5. Before every migration PR reaches production: `pg_dump` taken and restore-tested; the PR states its exact rollback.
+6. If the refactor plan's Alembic unit (B-29) lands first, the same steps become revisions; the SQL is identical.
 
-### Phase 1 - Catalog, aliases and unit validation
+### Phase 1 - Catalog, names and unit validation
 
 | PR | Repo | Content | Tests (first) |
 |---|---|---|---|
-| 1a | backend | `app/set_values.py`: `UNITS`, `normalize_unit`, `validate_value_for_unit`; `ExerciseSetCreate` validates unit and value together; Calendar import normalizes unit aliases; `scripts/report_invalid_sets.py` (read-only). No migration. | Table-driven per unit (valid, invalid, boundary, `0`, decimal comma, ranges `45-50`, `reps` with `12.5` -> 422, unknown unit -> 422); **CRUD read-back** (POST then GET returns the normalized value and unit; PUT; DELETE); not-allowed (invalid `value` on update keeps the stored sets); Calendar import keeps stored sets when a piece is invalid. |
-| 1b | backend | Models and startup migration: columns `slug`, `owner_id`, `source`, `source_id`, `status`, `merged_into_id`, `default_unit` on `exercises`; `slug` on `muscles`; new tables `muscle_translations`, `exercise_translations`, `exercise_aliases`, `exercise_merge_log`; `exercise_sets.original_exercise_id`. Backfill: muscle slugs and ES/EN translations from the static map in 2.4; `slug = slugify(name)` with `-2` suffix on collision; `source = 'legacy'`, `status = 'active'`; ES translation and one global alias per existing exercise; `cardio` guaranteed. Pure `app/catalog/resolver.py` (+ `normalize_alias`). Also: `users.locale` (existing users set to `es`), `exercises.created_by_id`, `muscle_aliases` (from the hardcoded `MUSCLE_ALIASES`), `exercise_secondary_muscles`, `status`/`source` on translations; locale resolution helper (`?lang=` -> `users.locale` -> `Accept-Language` -> `en`). | Migration test starting from the **current** schema (create the old tables with raw DDL, insert fixture rows, run twice): row counts equal, every exercise has slug + ES translation + alias, second run changes nothing, `exercise_sets` untouched. Resolver: accents, case, punctuation, plural-as-alias, ambiguous, personal alias beats global, never fuzzy. Locale resolution table-driven (each source wins in order, unsupported locale falls to `en`); `PUT` of the user's locale read-back; invalid locale -> 422; muscle aliases reproduce every case the old hardcoded map handled. |
-| 1c | backend | Read API (additive): `slug`, `display_name`, `default_unit` on `GET /exercises` and `/muscles`; `?q=` alias-aware search; `?lang=`. Old fields unchanged. `display_name` follows the fallback chain `locale -> en -> name`; `PUT /users/me/locale` (Settings). | Contract test: old response fields identical; `?q=dominada` finds the exercise through an alias; localized fallback chain. `display_name` for `es`, `en`, an unsupported locale and an item with no translation; old fields unchanged. |
-| 1d | ai | `_find_exercise_by_name` and `_resolve_exercise_id` call `GET /exercises?q=`; exact/alias match wins; several candidates -> return the candidate list instead of picking the first; `unit` from `default_unit`/set data instead of the hardcoded `"kg"`. | Existing MCP tests adjusted; new: ambiguity returns candidates, never writes to a guess. |
+| 1a | backend | Unit validation: `app/set_values.py` (`UNITS`, `normalize_unit`, `validate_value_for_unit`), `ExerciseSetCreate` validates unit + value, Calendar import normalizes unit aliases, read-only `scripts/report_invalid_sets.py`. No migration. | Table-driven per unit (valid, invalid, boundary, `0`, decimal comma, ranges `45-50`, `reps` with `12.5` -> 422, unknown unit -> 422); **CRUD read-back** (POST then GET returns normalized value and unit; PUT; DELETE); not-allowed (invalid value on update leaves stored sets untouched); Calendar import keeps stored sets on an invalid piece. |
+| 1b | backend | The `app/catalog/` package skeleton: models, `names.py` (normalize + resolvers + `display_name`), `migrations.py`. Columns and tables from 2.1; `users.locale` (existing users `es`); backfill: muscle slugs and `es`/`en` muscle names from a static map; exercise `slug` (collision suffix), `source = 'legacy'`, `status = 'active'`, one `es` name row per existing exercise (its current name), `default_unit` = most used unit of its sets (fallback `kg`); `cardio` guaranteed to exist; muscle aliases replacing the hardcoded map. | Migration test from the **current** schema built with raw DDL + fixture rows, run twice: counts equal, every exercise has slug + `es` name, second run is a no-op, `exercise_sets` untouched. Resolver table-driven: accents, case, punctuation, plural-as-alias, user's locale wins, narrowing by muscle, `ambiguous`, `unknown`, never fuzzy. Locale resolution order; unsupported locale falls to `en`. |
+| 1c | backend | API: `slug`, `display_name`, `default_unit` on `GET /exercises` and `/muscles`; `GET /exercises/resolve`; `PUT /users/me/locale`; Google locale stored at first login. | Old response fields identical; `display_name` for `es`, `en`, unsupported locale, item with no translation; locale read-back; invalid locale -> 422; resolve returns candidates for an ambiguous text and writes nothing. |
+| 1d | ai | `_find_exercise_by_name` / `_resolve_exercise_id` call `GET /exercises/resolve`; ambiguity returns the candidate list instead of the first substring hit; unit from `default_unit`. | Ambiguity never writes a guess; existing MCP tests adjusted. |
 
-- **Pre-flight (production, read-only)** before 1a ships: `SELECT measurement, count(*) FROM exercise_sets GROUP BY 1`;
-  count of rows whose `value` fails the new rules; `SELECT count(*) FROM exercises`; `\d exercises` (to
-  learn the real name of the unique constraint for Phase 4). The numbers go in the PR description.
-- **Rollback**: 1a/1c/1d revert the code. 1b: revert the code; the new tables and nullable columns are
-  inert (old code ignores them). Nothing is dropped.
-- **Risks**: 1a rejects a unit some client still sends (mitigated by the pre-flight and by sending canonical
-  units from frontend and MCP first); slug collisions during backfill (test with colliding names); the
-  `create_all` + `ALTER` path has no migration history (mitigated by idempotence and the dump).
+- **Pre-flight (production, read-only)**: distribution of `measurement`; count of values failing the new rules;
+  exercise and set counts; `\d exercises` and `\d exercise_sets` (constraint names for Phase 3). Numbers go in the PR description.
+- **Rollback**: revert the code (1a, 1c, 1d). 1b: revert the code; the new tables and nullable columns are inert.
+- **Risks**: 1a rejects a unit some client still sends (mitigated by the pre-flight); slug collisions in the backfill (tested).
 
 ### Phase 2 - Map the existing Calendar history
 
-The catalog at this point **is the owner's vocabulary** (Phase 1 backfill). This phase makes it clean and
-gives every exercise a stable identity, without touching the Calendar.
+The catalog is still the owner's vocabulary; this phase gives it English identity and makes the Calendar read and
+write through the resolver. **Nothing is written to the Calendar by the mapping.**
 
 | PR | Repo | Content | Tests (first) |
 |---|---|---|---|
-| 2a | backend | Calendar import resolves lines with the resolver (personal alias, global alias, name) instead of `exercise_map.get(lower)`. **Unknown-line behaviour is unchanged in this PR** (root still creates), so it is a pure refactor that makes aliases effective. The **muscle and exercise tokens are parsed in any language**; write-back (`generate_calendar_description`) uses the user's locale for names and keeps the fixed words (section 2.3); event detection no longer relies on Spanish muscle names. | Golden Calendar fixture from the owner's real descriptions (anonymized): known name, accent variant, alias, unknown; identical sets before and after. **Calendar language cases**: Spanish event with locale `en` and English event with locale `es` import identical sets; write-back in `es` and `en` round-trips (generate -> parse gives the same sets) for every seeded exercise; user's locale wins a text that exists in both languages; a text mapping to two exercises is narrowed by the line's muscle, else reported as unrecognised and **existing sets are kept**; changing `users.locale` and syncing again creates no duplicate workout and no lost set; fixed words (`[GymHub]`, ` - `, units, `[Fitbit]` keys) unchanged in both locales. |
-| 2b | backend | `catalog/seed/owner.json` (reviewed by the owner): for each existing exercise: `slug`, EN name, aliases (typos, plurals, accent variants), `default_unit`, muscle; duplicate groups to merge. `scripts/map_owner_history.py` with `--dry-run` (default), `--apply`, `--revert`: merges duplicates by repointing sets, filling `original_exercise_id`, adding the old name as alias, writing `exercise_merge_log`, marking the old row `merged`. **No Calendar write.** | Run on a restored production snapshot first. Assert before/after: sets per user; sets per (user, month, muscle); sum of numeric `value` per unit; max per exercise group; number of workouts; `/analytics/max-lifts` and `/frequency` equal after folding merged names. `--revert` restores the exact pre-state. Not-allowed: `--apply` refuses a merge across different muscles unless flagged. |
-| 2c | backend | `POST /exercises/standardize` reimplemented on the same merge service: keeps the old row (`merged`), adds the alias, writes the log, still rewrites Calendar events only if the user has one. | Merge then sync of an *old-name* event maps to the merged exercise (today it recreates the deleted exercise); revert endpoint/script restores. |
+| 2a | backend | Calendar sync uses `catalog.resolve_*` (any-language parsing, muscle and event filter included); write-back prints names in the user's locale, fixed words unchanged. **Unknown-line behaviour is unchanged in this PR** (pure refactor that makes names and aliases effective). | **Language cases**: a Spanish event with locale `en` and an English event with locale `es` import identical sets; write-back in `es` and `en` round-trips (generate -> parse = same sets) for every seeded exercise; a text that exists in both languages resolves to the user's locale; a text mapping to two exercises is narrowed by the line's muscle, else reported and **existing sets kept**; changing `users.locale` then syncing creates no duplicate workout and loses no set; fixed words identical in both locales. |
+| 2b | backend | `catalog/data/owner-exercises.json` (reviewed by the owner: legacy name -> `slug`, English name, aliases, duplicate groups) and `scripts/map_owner_history.py` (`--dry-run` default, `--apply`): sets `exercises.name` to the English name, adds the `en` name and the Spanish name/aliases, merges duplicate groups through `catalog.merge`, writes a JSON report of every moved set id. | Run on a restored production snapshot first. Before/after invariants: sets per user; sets per (user, month, muscle); sum of numeric `value` per unit; max per exercise group; workouts count; `/analytics/max-lifts` and `/frequency` equal after folding merged names. Cross-muscle merge refused unless flagged. |
+| 2c | backend | `POST /exercises/standardize` becomes a thin wrapper over `catalog.merge` (keeps the old name as an alias instead of losing it). | Merge, then sync of an event still written with the **old name** maps to the merged exercise (today it recreates the deleted exercise). |
 
-- **Migration steps**: none in schema; data changes only through the script, after `pg_dump`. Order in
-  production: dry-run report -> owner review -> `--apply` -> compare invariants -> keep the script's
-  JSON report with the PR.
-- **Rollback**: `--revert` (exact, row level); worst case restore the dump.
-- **Risks**: a wrong merge hides distinct exercises (the dry-run lists every group; the owner approves;
-  cross-muscle merges are blocked); owner events not yet rewritten keep old names (they keep working
-  through aliases, so the Calendar is never written here).
+- **Migration steps**: no schema change; data changes only through the script after `pg_dump`: dry-run -> owner review -> `--apply` -> compare invariants -> keep the report with the PR.
+- **Rollback**: restore the dump; the JSON report lists every moved set id for a manual revert if only part must be undone.
+- **Risks**: a wrong merge hides distinct exercises (dry-run lists every group, owner approves, cross-muscle blocked); old events keep working through aliases.
 
 ### Phase 3 - Remove the Calendar dependency for the catalog
 
-Calendar stays as an **optional workout source and export**; it stops being how the catalog is created.
+Calendar stays as an optional workout source and export; it stops creating catalog rows.
 
 | PR | Repo | Content | Tests (first) |
 |---|---|---|---|
-| 3a | backend | Calendar import never creates global exercises or muscles. Unknown line, **for any user including root**: private exercise (`owner_id = user`, `status = needs_review`, personal alias). `cardio` resolved by slug (fixes the root-only creation). Prune guard: a full sync never deletes a workout that has sets and no `google_event_id`. Write-back keeps using the user's locale for private exercises (their own `display_name`, else their name). | Non-root user imports a calendar: no set lost, private exercises created; root: no new global row; second sync idempotent; `cardio` sets exist for a non-root user. A non-root user with locale `en` and a Spanish-written Calendar imports without loss and receives English names on write-back. |
-| 3b | backend | `POST /exercises` for any authenticated user creates a **private** exercise (name normalized, duplicate of a visible exercise -> 409 with the existing one); root can create global (`owner_id` null). `GET /exercises` returns global + the caller's private. `POST /exercises/{id}/map` maps a private exercise onto a visible catalog exercise (repoint, personal alias, log) and `.../unmap` reverts. | Ownership: user A cannot read, edit, map or delete user B's private exercise (404); CRUD read-back; delete of a private exercise with sets -> 409; global edit by non-root -> 403. |
-| 3c | frontend | Onboarding no longer requires a Calendar (`src/App.tsx:48-61`); Calendar connect becomes an optional Settings section; picker shows global + own private exercises with a "needs review" marker; "unmapped exercises" screen. | RTL: a new user without a Calendar reaches the app and logs a workout; map flow; marker. |
-| 3e | backend | Cascade hardening (section 2.5): `ON DELETE RESTRICT` on `exercises.muscle_id` and `exercise_sets.exercise_id`, ORM cascade removed from `Exercise.sets`; guarded migration with the real constraint names; `workout_id` and user cascades untouched. | With `PRAGMA foreign_keys=ON`: deleting an exercise or muscle that has sets fails at the DB; deleting a workout or a user still removes their sets; API keeps answering 409; `reset-all` still works. |
-| 3d | ai | MCP lists/creates through the new rules; `request_exercise` becomes "create private exercise" or "propose for the global catalog". | Write tool creates only private exercises; ambiguity handled. |
+| 3a | backend | Sync never creates active exercises or muscles. Unknown line (any user, root included) -> `pending` custom exercise with the sets attached (2.3); `cardio` resolved by slug. Prune guard: a full sync never deletes a workout that has sets and no `google_event_id`. `GET /exercises` hides `pending` rows; `GET /exercises/pending` (root); `POST /exercises/{id}/approve` (pending -> active custom). Merge uses the existing `standardize`. | Non-root user imports a Calendar: no set lost, pending rows created once (second sync idempotent, two users share one row); pending hidden from pickers; approve/merge **CRUD read-back**; not-allowed: non-root cannot list or approve; `ambiguous` keeps existing sets; `cardio` sets exist for a non-root user. |
+| 3b | frontend | Onboarding no longer requires a Calendar (`src/App.tsx:48-61`); Calendar connect becomes an optional Settings section; language selector in Settings (initial value = Google locale); "pending mapping" list in the admin panel (approve / merge). | RTL: a new user without a Calendar reaches the app and logs a workout; language change read-back; pending list approve and merge flows. |
+| 3c | backend | `ON DELETE RESTRICT` on `exercises.muscle_id` and `exercise_sets.exercise_id`, ORM cascade removed from `Exercise.sets` (2.6); guarded migration with the real constraint names. | With `PRAGMA foreign_keys=ON`: deleting an exercise or muscle that has sets fails in the DB; deleting a workout or a user still removes their sets; the API still answers 409; `reset-all` still works. |
 
-- **Migration steps**: none new (columns exist from 1b). Feature behaviour is switched by the code release.
-- **Rollback**: redeploy the previous tags (backend first, then frontend). Private exercises and aliases
-  stay in the DB and are ignored by the old code, but old code would again create **global** rows for root
-  from the Calendar; acceptable and visible.
-- **Risks**: between Phase 3 and Phase 4 new users see a **thin catalog** (only the owner's vocabulary) and
-  rely on private exercises. If Phase 4 can follow quickly, ship 3 and 4 in the same release window.
-  Safety checklist before 3a: fresh dump; Phase 2 `--apply` already run in production; a week with
-  the `needs_review` list empty or understood.
+- **Rollback**: redeploy the previous tags (backend first). Pending rows stay inert; old code would again create **active** rows from the Calendar for root (visible, acceptable). 3c: re-create the old FKs with the reverse DDL kept in the PR.
+- **Risks**: until Phase 4 new users see only the owner's vocabulary as catalog and create exercises through requests (decision 7); ship 3 and 4 close together. Checklist before 3a: fresh dump; Phase 2 `--apply` already run; the pending list expected to be short.
 
 ### Phase 4 - Import the open library
 
 | PR | Repo | Content | Tests (first) |
 |---|---|---|---|
-| 4a | backend | Provenance and constraint change: `exercises.license`, `license_author`, `source_url`; `equipment` text list per exercise; table `catalog_candidate` (staging); **drop the unique constraint on `exercises.name`** (guarded `ALTER TABLE ... DROP CONSTRAINT IF EXISTS <real name from pre-flight>`, SQLite skipped) and add `UNIQUE(slug)`. Also fills `exercise_secondary_muscles` from the library. | Migration test on the old schema; a second exercise with an existing Spanish name can be inserted; slug stays unique. Secondary muscles round-trip; an exercise with none is valid. |
-| 4b | backend | `scripts/import_wger.py`: reads the public API (`/api/v2/exerciseinfo/`, 100 per page, 10 pages) into `catalog_candidate`; **never writes to the live catalog**; resumable; stores the raw payload hash. Optional `scripts/import_fedb.py` (English text/equipment cross-check). The reviewed result is committed as `catalog/seed/wger-YYYY-MM.json`; **runtime never calls wger**. Imports the **English** canonical names; translations are handled by 4f. | Recorded API fixtures (20 exercises incl. one without Spanish, one without primary muscle, one CC0, one image without author); idempotent re-run. Entry without a name in the library is rejected into the report, never imported as empty. |
-| 4c | backend | Matcher and report command (pure functions): auto-link only on exact alias or exact normalized name **plus** same muscle group; propose (never write) at similarity >= 0.90 with same muscle; create `needs_review` otherwise. Apply step writes translations, aliases, `source`, `source_id`, license fields; **attaches to the owner's existing exercises instead of duplicating**. | Golden set = the owner's real exercise list (expected links reviewed by hand); a run linking less than ~60% of it signals a normalization or taxonomy bug. Idempotent apply; auto-link never crosses muscle groups. |
-| 4d | backend + frontend | Attribution: `GET /catalog/attribution` and an "Exercise data" page listing source, licence, author and link; exercise detail shows the licence line. Image URL stored only when the licence and author are present (see D2). | Candidate without an image licence imports with `image_url = NULL`; attribution endpoint lists every imported source. |
-| 4f | backend | Translation workflow (2.3): `scripts/translate_catalog.py`, `catalog/translations/<locale>.json`, idempotent loader that never lets a draft overwrite a reviewed row, supported-locales constant, runbook "add a locale". | Loader twice = same state; draft vs reviewed precedence; every slug has `en`; adding a fixture locale needs no code change; machine names are registered as aliases and a Calendar line in that language resolves. |
-| 4e | frontend | Library browse and search (paged, `?q=`, muscle filter, ES/EN, alias search). | RTL: pagination, filter, alias search, attribution shown. |
+| 4a | backend | `CatalogSource` + `FreeExerciseDbSource` (reads the vendored, filtered snapshot `data/free-exercise-db.json` of the 713 `strength`, `powerlifting`, `olympic weightlifting`, `strongman`, `cardio` entries, about 90 KB; muscle and unit mapping inside the adapter) + `importer.run(dry_run=True)` + `NOTICE`. Rules: **link** when the normalized English name (or an alias in any locale) matches **and** the muscle group is the same -> attach `source`/`source_id`; **create** (`source = 'free-exercise-db'`, `default_unit` from category/equipment) when nothing matches; **existing exercises with no match stay custom, nothing is lost**; possible duplicates (token similarity >= 0.90, same muscle) are listed in the report only, for root to merge later. Runtime never reads the network. | Adapter test with a 20-entry sample (one unmapped muscle, one cardio, one `body only`); golden set = the owner's real list (expected links reviewed by hand; a run linking under ~60% flags a mapping bug); idempotent re-run; auto-link never crosses muscle groups; a swapped fake `CatalogSource` proves the importer is source-agnostic. |
+| 4b | backend | `scripts/generate_translations.py`, `data/translations/es.json` (owner names `reviewed`, the rest machine-generated then reviewed in the PR), `translations.load()` at startup, supported-locales constant, runbook "add a language". | Loader twice = same state; never deletes rows added by `merge`; every library slug has an `en` name; a fixture locale `xx` works with no code change; a Calendar line in a machine alias resolves. |
+| 4c | frontend | Exercise search/browse over the larger catalog with `display_name` (search through `/exercises/resolve` and the existing filter); no new admin screens. | RTL: search by alias in both languages; fallback to English. |
 
-- **Migration steps**: 4a runs at startup (guarded, idempotent); 4b-4c are explicit commands run by the
-  owner after a dump: `import` -> `report` -> review -> `apply`.
-- **Rollback**: `apply` tags every row it creates with `source = 'wger'`; rollback deletes rows with that
-  source that have no sets (and refuses otherwise); links to the owner's exercises are removable by alias
-  `source`. The dropped `name` constraint is not restored (it is only a safety net).
-- **Risks** (with the recommended free-exercise-db base): residual provenance of the upstream text (declared
-  Unlicense, adapted from `wrkout/exercises.json`); 55 exercises with muscles outside our 10; machine
-  translations need review (2.3); duplicate names across entries. With wger instead: share-alike
-  obligations (D1), 160 exercises without muscle, API shape changes (mitigated by the snapshot).
+- **Migration steps**: none beyond Phase 1; 4a is an explicit command run by the owner after a dump: `import --dry-run` -> review report -> `import --apply`.
+- **Rollback**: every created row has `source = 'free-exercise-db'`; the rollback command deletes those that have no sets and refuses otherwise (the RESTRICT from 3c also protects them); links to owner exercises are removable by `source_id = NULL`.
+- **Risks**: residual provenance of the upstream text (2.9); 33 exercises with muscles outside our 10; machine translations need review.
 
 ### Phase 5 - Admin panel review
 
-Decision by area, to confirm with the owner after Phase 4 (D6):
-
 | Admin tab today | After the library | Action |
 |---|---|---|
-| `biblioteca` (create, rename, delete exercises and muscles) | Global exercises come from the library; renaming a library entry would break provenance | Replace with **catalog moderation**: edit translations and aliases, change `default_unit`, archive, promote a private exercise to global, resolve `needs_review`. Muscle CRUD removed (the 10 are fixed). |
-| `estandarizar` (merge duplicates) | Merge keeps the old name as alias and logs it (Phase 2c) | Keep as **merge with undo** (log view and revert). |
-| `solicitudes` (exercise requests) | Users can create private exercises themselves | Reduce to a **promotion queue** ("propose for the global catalog"); migrate pending requests; drop the `muscle_with_exercise` type. |
-| `datos` (`reset-all`, `reformat-all`, `reformat-last`, `cleanup-unused`) | `reset-all` wipes every user's sets; reformat only serves the Calendar | Remove `reset-all` and the calendar reformat actions; keep `cleanup-unused` only for private/legacy rows with no sets. |
-| `feedback` | Not catalog related | Keep, but move out of the catalog admin. |
+| `biblioteca` (create/rename/delete exercises, muscle CRUD) | Library is the standard catalog | **Remove** manual create/edit/delete (decision 8) and muscle CRUD; keep a read-only list. |
+| `estandarizar` (merge) | `catalog.merge` keeps aliases | **Keep** (decision 8), plus the pending-mapping list from 3b. |
+| `solicitudes` (exercise requests) | Creation flow unchanged (decision 7) | **Keep** request approval; approving creates an active `custom` exercise through the same code path as 3a approve. |
+| `datos` (`reset-all`, `reformat-all/last`, `cleanup-unused`) | `reset-all` wipes every user's sets | **Remove `reset-all`**; keep `cleanup-unused` (only unused rows) and the reformat actions while Calendar write-back exists. |
+| `feedback` | Unrelated | Keep. |
 
-- **Rollback**: frontend redeploy; backend endpoints are removed only one release after the UI stops using
-  them.
-- **Risks**: pending requests at the time of the switch (migrate them first); losing the only bulk-cleanup
-  tool before the merge UI is proven.
+- **Rollback**: frontend redeploy; backend endpoints are removed one release after the UI stops using them.
+- **Risks**: pending requests at switch time (approve or reject first).
 
-## 4. Decisions the owner must make
+## 4. Decisions
 
-Recommendations are mine; none is applied until confirmed.
+### Taken (owner, 2026-12-23, principle: modular, simple, scalable)
 
-**D1. Which library, and how much to take (blocks Phase 4).** Re-ranked after the decision that names are
-English-canonical and translated by us: **Spanish coverage is no longer a reason to prefer a source**, and
-licence obligations, data quality and effort weigh more.
+| # | Decision | Where applied |
+|---|---|---|
+| 1 | Canonical names in English | 2.1 |
+| 2 | Exercise/muscle name translations in the DB; all other UI text in the frontend i18n bundles | 2.1, 2.4 |
+| 3 | User language chosen in Settings; initial value from the Google account locale | 2.3, 3b |
+| 4 | Old Calendar events are not rewritten on a language change; the parser reads any language and alias; the "rewrite my events" button is a later, optional feature | 2.3, 2.7 |
+| 5 | Best English open library with a free licence (and images): free-exercise-db candidate; licence and attribution confirmed in 2.9, **images not usable** | 2.9, 4a |
+| 6 | Owner exercises missing from the library stay as custom catalog entries; root can merge them later | 4a |
+| 7 | Creating exercises keeps today's flow (user request -> root approval); private per-user exercises later | 2.7, Phase 5 |
+| 8 | Admin keeps request approval and merge; manual catalog create/edit removed after the import | Phase 5 |
+| 9 | Unknown Calendar names are not auto-created as catalog exercises: they go to a pending-mapping list for root; sets are kept | 2.3, 3a |
+| 10 | Spanish translations generated once into a reviewable file in the repo that the import loads; a new language is a new file | 2.4, 4b |
+| 11 | Set `value` validated per unit with a default unit per exercise | 2.5, 1a |
+| 12 | `RESTRICT` between exercise and sets at DB level, matching the API 409 | 2.6, 3c |
 
-| Rank | Option | Pros | Cons |
-|---|---|---|---|
-| **1** | **free-exercise-db as the base (English canonical), translations produced by us** | Data under **Unlicense**: no attribution or share-alike on names, muscles and instructions; one 1 MB JSON snapshot (897 exercises, 17 muscle values, equipment, level, mechanic, force, category, instructions), no API; maintained (last commit 2026-12-20) | **Images are not cleared** (upstream issue #13, open): we use none; upstream provenance of the text is "adapted from wrkout/exercises.json", not independently verified; 55 exercises with muscles outside our 10; 121 stretching and 63 plyometrics entries to filter by `category`; fewer metadata than wger |
-| 2 | wger as the base (English canonical; its 652 Spanish names become drafts) | Largest and most active (988 exercises, 15 muscles with ids, 454 with secondary muscles, 496 aliases, images with licences); public API | Data is CC-BY-SA **per entry** (830 SA-4.0, 132 SA-3.0, 26 CC0): attribution page and share-alike on the data we redistribute; 160 entries without primary muscle; 104 images without author and 46 AI-generated |
-| 3 | Both merged | Most coverage | Two taxonomies and a dedup problem, **and** the share-alike obligation anyway as soon as one wger value is stored |
-| 4 | Own curated seed only | No obligations | Does not meet the goal of a standard catalog |
+### Still open (need the owner)
 
-Recommendation: **option 1**, filtered to `strength`, `powerlifting`, `olympic weightlifting`, `strongman`
-and `cardio` (stretching and plyometrics later if wanted). It removes the share-alike question (refactor-plan
-Q3) for the catalog text and keeps the importer a pure local-file job. wger stays available as a
-**cross-check for equipment and secondary muscles**: read, never stored. Take option 2 instead if you
-want the richest metadata or its images and accept attribution plus share-alike on the data (this is my
-reading of the licences, not legal advice; the conservative route is a data notice plus an export of the imported
-catalog). Switching later is cheap: `source` and `source_id` are stored per exercise and aliases link both.
-
-**D2. Images and videos (refactor-plan Q4).** free-exercise-db images are **not cleared** (issue #13); wger has
-402 images over 290 exercises, **104 without author and 46 flagged AI-generated**. Options: (a) no library
-images, keep the current YouTube/Pexels lookup (14-day retry) for everything; (b) use wger image URLs only
-when licence **and** author are present (hot-link with attribution, no mirroring); (c) mirror files.
-Recommendation with the free-exercise-db base: **(a)**, and revisit (b) only if images become a priority.
-With a wger base: **(b)**. Never mirror and never use AI-generated or author-less images.
-
-**D3. Canonical language. TAKEN (owner, 2026-12-23): English.** Identity is the `slug`; the canonical name is
-English; Spanish is the first translation; names live in the database (`*_translations`), UI strings in the
-frontend i18n bundles; the API resolves the name per request with English fallback (2.3); the owner's
-Spanish names become the Spanish translation **and** aliases, so Spanish Calendar lines keep matching.
-
-**D4. Exercises that do not match the library.** Options: (a) private exercise for the user, `needs_review`,
-promotable by root; (b) auto-create a global exercise (today's root behaviour); (c) drop the line.
-Recommendation: **(a)**. Nothing in a user's history is lost, the global catalog stays clean, and (b)
-is exactly the coupling we are removing. The owner's own unmatched exercises are reviewed once in Phase 2/4
-and either aliased to a library entry or promoted to global.
-
-**D5. Muscle taxonomy.** Options: (a) keep the 10 groups and map to them (2.4); (b) add `antebrazo`, `lumbar`,
-`aductores`, `abductores`, `cuello` or a two-level fine/group model. Recommendation: **(a) for now**;
-the recommended base has 55 of 897 exercises (forearms, adductors, abductors, neck) outside our 10, imported as `needs_review`. Revisit when real users ask.
-
-**D6. What remains of the admin panel.** Proposed in Phase 5. Confirm: catalog moderation + merge-with-undo +
-promotion queue + feedback, and **remove `reset-all`**.
-
-**D7. Who can create custom exercises.** Options: (a) only root (today); (b) any user, private to them,
-global only through root promotion; (c) any user, global immediately. Recommendation: **(b)**; it is what makes
-the catalog usable without the owner and what lets the Calendar import work for non-root users.
-
-**D8. Canonical unit names and limits.** `reps` (matches the UI and existing rows) vs `rep`
-(the model comment and the earlier wording). Recommendation: **`reps`**, accept `rep` on input, and the
-limits in 2.2 as written; confirm after the pre-flight query shows the real distribution.
-
-**D9. Calendar after the cut.** Options: (a) keep optional import **and** write-back; (b) import only;
-(c) remove. Recommendation: **(a)**: the owner uses it, it is already built, and the
-write-back works through `display_name` in the user's language + any-locale parsing (2.3). Revisit when usage
-data exists.
-
-**D11. Where the user's language comes from, and what happens to written events.** Language source: (a) Settings
-only; (b) Google profile locale on first login **plus** a Settings choice; (c) `Accept-Language` only.
-Recommendation: **(b)**, existing users start as `es`, new users as `en` unless Google says otherwise.
-Events already in the Calendar when the language changes: (a) leave them (still parse; rewritten when the
-workout is next edited), (b) rewrite all on the next sync. Recommendation: **(a)** (no mass writes, no
-overwritten user edits); offer an explicit "rewrite my events" button later if wanted.
-
-**D12. Cascades.** Keep `ON DELETE CASCADE` through `Muscle -> Exercise -> ExerciseSet`, or switch to
-`RESTRICT` (2.5). Recommendation: **switch** (PR 3e); the API's 409 stays as the first guard and the database
-becomes the second.
-
-**D10. Order of Phases 3 and 4.** The requested order (3 then 4) leaves new users a thin catalog for one release.
-Recommendation: keep the order, **release 3 and 4 close together**, or let private exercises carry the gap.
+- **O1. Images.** Decision 5 expected images; none are safe today (2.9). Confirm: no library images for now
+  (keep YouTube/Pexels), or accept a later wger images-only adapter. Recommendation: no library images now.
+- **O2. Unit names and limits.** Canonical `reps` (matches the UI and existing rows) rather than `rep`, and the
+  limits in 2.5. Recommendation: as written; confirm after the Phase 1 pre-flight shows the real distribution.
+- **O3. Order of Phases 3 and 4.** Phase 3 before 4 leaves new users a thin catalog for a release.
+  Recommendation: keep the order, release them close together.
+- **O4. Unmapped muscles.** 33 library exercises (forearms, adductors, abductors, neck) are skipped. Recommendation:
+  keep the 10 muscles and skip them; revisit when users ask.
+- **O5. Calendar after the cut.** Keep import and write-back optional (recommended; the owner uses it and it is built).
 
 ## 5. Reconciliation with the refactor plan
 
-Relation of this spec to [`refactor-plan.md`](refactor-plan.md) (its phases 3-5 and section 9):
+Relation to [`refactor-plan.md`](refactor-plan.md) (phases 3-5, section 9):
 
 | Refactor plan | This spec |
 |---|---|
-| Phase 4 steps C-1..C-4 (schema, resolver, seed, read API) | Phase 1b-1c (same tables; adds `exercise_sets.original_exercise_id` for an **exact** revert instead of a counter-only merge log) |
-| C-5 (import uses resolver; unknown -> private) | 2a (resolver only) and 3a (unknown -> private for everyone) |
-| C-6, C-7 (owner mapping tool, review endpoints) | 2b-2c and 3b |
-| C-8, F-34, C-9 (cut, frontend cut, cleanup) | 3a-3d; the name-uniqueness drop moves **earlier** to 4a because library names collide |
-| Phase 5 L-0..L-6 (library) | Phase 4a-4e |
-| i18n Phase 3 (locale resolution, `users.locale`, error codes, "Catalog names: slug + translation tables") | Same direction. This spec **owns** the catalog translation tables and the Calendar language rules; the refactor's i18n phase owns UI strings and error codes. `users.locale` is shared: the first PR to land creates it |
-| Alembic (B-29) assumed by C-1/L-1 | Not required: startup migrations (section 3) work today; same SQL becomes revisions if B-29 lands first |
-| Feature slices (`catalog/*`, `features/exercises/*`) | Code goes in `app/catalog/` and the existing frontend folders; moving them is the refactor's job |
-| **Q1** volume = `kg` sets only | **Unblocked by Phase 1a**: once units are validated and canonical, volume over `kg` sets is well defined; recommend confirming Q1 as proposed |
-| **Q3** share-alike | = **D1**; with an English-only base (free-exercise-db) the obligation disappears for the catalog text |
-| **Q4** media policy | = **D2** |
-| Q2, Q5, Q6 | Unrelated to the catalog (Q6, `GET /muscles` auth: the library data is public, so keeping `/muscles` public is acceptable; it is the owner's call) |
+| Phase 4 C-1..C-4 (schema, resolver, seed, read API) | Phase 1b-1c, **smaller**: two names tables instead of aliases + translation tables x2, no owner/merge-log/status variants |
+| C-5 (import uses resolver; unknown -> private exercise) | 2a (resolver) and 3a (unknown -> **pending**, decision 9; private exercises are out of scope) |
+| C-6, C-7 (owner mapping tool, review endpoints) | 2b-2c and 3a/3b (pending list, approve, merge) |
+| C-8, F-34, C-9 (cut, frontend cut, cleanup) | 3a-3c; no name-uniqueness drop is needed |
+| Phase 5 L-0..L-6 (library, staging, provenance, attribution UI) | Phase 4a-4c with a `CatalogSource` adapter; no staging table, no provenance columns |
+| i18n Phase 3 (`users.locale`, error codes, "slug + translation tables") | Same direction. This spec owns catalog names and Calendar language; the refactor's i18n phase owns UI strings and error codes. `users.locale` is shared: the first PR to land creates it |
+| Alembic (B-29) assumed by C-1/L-1 | Not required (3.0); same SQL becomes revisions if B-29 lands first |
+| Feature slices (`catalog/*`) | `app/catalog/` is that slice, built to the `app/health/` pattern |
+| **Q1** volume = `kg` sets only | **Unblocked by 1a** (validated canonical units); recommend confirming Q1 as proposed |
+| **Q3** share-alike | **Resolved by decision 5**: with free-exercise-db data (Unlicense) there is no share-alike obligation |
+| **Q4** media policy | = **O1** |
+| Q2, Q5, Q6 | Unrelated (Q6, `GET /muscles` auth: the data is public, keeping it public is acceptable) |
 
-Corrections to the refactor plan found while researching (verified 2026-12-23 against `origin/main`):
+Corrections to the refactor plan found while researching (2026-12-23, `origin/main`):
 
-- Its line references are stale (for example the catalog creation block is now `workouts.py:888-920`, not
-  `:865-885`). Use the references in this document.
-- Its library table marked wger figures as unverified. Verified here from the public API: **988 exercises,
-  652 Spanish translations**, licences 830 CC-BY-SA 4.0 / 132 CC-BY-SA 3.0 / 26 CC0, 402 images (104 without
-  author, 46 AI-generated), 15 muscles; free-exercise-db: 897 exercises, Unlicense data, images not cleared.
-- Merge via `standardize` today deletes the old exercise; with the owner's Calendar still holding old
-  names, the next sync recreates it (root). Aliases (Phase 1-2) are what stop that.
+- Its line references are stale (for example the catalog creation block is now `workouts.py:888-920`).
+- Its library figures marked unverified are now verified: wger 988 exercises, 652 Spanish, licences above; free-exercise-db 897 exercises.
+- `standardize` deletes the old exercise; while the owner's Calendar still holds the old name, the next sync
+  recreates it for root. Aliases kept by `catalog.merge` (Phase 2c) stop that.
 
 ## 6. Sources
 
