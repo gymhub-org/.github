@@ -4,18 +4,61 @@ Single entry point for anyone (person or agent session) picking up GymHub work.
 Read this first, then the detailed spec linked from each phase.
 Update the **Status** column and the **Log** at the end of every merged PR.
 
-Last updated: 2026-12-13 (repository split done).
+Last updated: 2026-12-23 (v1.2.0 released; exercise catalog phase 1 in progress).
 
 ## Where we are
 
-- Phase 1 (pre-split cleanup) is done.
-- Phase 4 (split into the `gymhub-org` organization) is **done** (2026-12-13), **before** finishing
-  phase 2. The monorepo `IvanSevill/GymHub` is frozen as history.
-- Phase 2 (Fitbit → Google Health API migration) is in progress and continues **per repository**:
-  units 2-5 and 8 in `gymhub-backend`, unit 6 in `gymhub-ai`, unit 7 in `gymhub-frontend`. Unit 1
-  was merged in the monorepo; unit 0 is being ported to `gymhub-backend`.
-- Production runs on Dokploy (see the table in `docs/TODO.md`). The public domain is
-  `gymhub.ivansevill.com`.
+- Production runs **v1.2.0** in `gymhub-backend`, `gymhub-ai` and `gymhub-frontend` (tagged and
+  deployed on 2026-12-23), with `HEALTH_PROVIDER=google`. Fitbit is fully removed, including the API
+  contract (neutral `health_*` names; database tables keep their Fitbit names for now).
+- Phase 2 (Fitbit → Google Health) is **done**. Test audit phases 1 and 2 are merged in the three
+  repositories (`docs/test-audit.md` in each).
+- Phase 8 (exercise catalog and set model) is **in progress**: 1a and 1b merged in
+  `gymhub-backend` main (`14339d3`), nothing of it deployed yet. See [Next steps](#next-steps).
+- The monorepo `IvanSevill/GymHub` is frozen as history. Production runs on Dokploy; the public
+  domain is `gymhub.ivansevill.com`.
+
+## Next steps
+
+Handoff written on 2026-12-23. In this order:
+
+1. **Phase 8, PR 1c** (`gymhub-ai`): MCP tools resolve exercises through `GET /exercises/resolve`
+   (ambiguity returns candidates, never a guess). In progress.
+2. **Phase 8, PRs 1d-1g** (`gymhub-backend`, sequential): set-model schema and legacy backfill (1d),
+   validation per tracking type (1e), analytics with sets/load/time/reps and without
+   `SETS_PER_EXERCISE` (1f), cardio as a shared service outside the `abdomen` muscle (1g). In progress.
+3. **Phase 8, PR 1h** (`gymhub-frontend` + `gymhub-ai`): set form by tracking type, MCP tools. Starts
+   after 1e is merged.
+4. **Pre-flight on production** (owner, read-only) before the 1d release: distribution of
+   `exercise_sets.measurement`, non-numeric values, exercise and set counts, which muscle the `cardio`
+   exercise has (`SELECT e.name, m.name FROM exercises e JOIN muscles m ON m.id = e.muscle_id WHERE
+   lower(e.name) = 'cardio';`).
+5. **Release** of phase 1 together in the three repositories (owner decides the tag).
+6. Phases 2-6 of the catalog spec: map the owner's history, new Calendar notation (`40x10, 45x10`,
+   `3x20s`), import free-exercise-db, admin panel review, exercise detail screen with the body figure.
+7. **GPS section** (research done on 2026-12-23): the code is complete and wired to Google
+   (`exportExerciseTcx`), but the captured routes are empty. Safe fixes first (show the map only when
+   `has_gps`, read `exerciseMetadata.hasGps`, clear "no GPS" state), then test with a real GPS run;
+   decide fix or remove after that.
+8. **Refactor pass** once the catalog, the set model and cardio are implemented, starting from
+   [`new-implementations/refactor-plan.md`](new-implementations/refactor-plan.md) re-audited against
+   the code.
+
+Smaller pending items: remove `FITBIT_*` variables from Dokploy and from the `.env.example` files;
+rename the Fitbit database tables and columns with a real migration; atomic chat rate-limit count in
+the backend; product decision on workouts with an empty title or no sets; test phase 3 (pair-wise
+Calendar sync, remaining 4-state components, E2E smoke).
+
+### Local development stack
+
+A local stack can run the three services against a throwaway SQLite database, never production:
+backend on `localhost:8000` (`DATABASE_URL=sqlite:///...`, `ENVIRONMENT=development`), AI server on
+`localhost:8001`, frontend on `localhost:5173`. URLs are passed at start, overriding the `.env` files;
+each repository's `.env` only holds secrets and Google client IDs (the frontend needs
+`VITE_GOOGLE_CLIENT_ID`; `GOOGLE_CLIENT_ID` without prefix is only read by the Docker entrypoint).
+The Google OAuth clients need `http://localhost:5173` as a JavaScript origin and
+`http://localhost:8000/auth/health/callback` as a redirect URI. Saving a workout locally still writes
+to the real Google Calendar.
 
 ## Hosting: why a self-managed VPS
 
@@ -33,13 +76,13 @@ charge** after an application process, with Dokploy on top.
 | # | Phase | Status | Details |
 |---|---|---|---|
 | 1 | Pre-split cleanup of the monorepo | Done (PR #72) | Legacy hosting files, dead MCP database code, pinned dependencies |
-| 2 | Fitbit Web API → Google Health API migration | In progress (per repository after the split) | [`new-implementations/migration-google-health-api.md`](new-implementations/migration-google-health-api.md) |
+| 2 | Fitbit Web API → Google Health API migration | Done (v1.1.0 on 2026-12-20; Fitbit removed in v1.2.0 on 2026-12-23) | [`new-implementations/migration-google-health-api.md`](new-implementations/migration-google-health-api.md) |
 | 3 | Public launch on `gymhub.ivansevill.com` | Pending | Homepage and privacy policy on the domain, OAuth redirect URIs, CORS, `VITE_API_URL` |
 | 4 | Split the monorepo into the `gymhub-org` GitHub organization | Done (2026-12-13) | See [Repository split](#repository-split) |
 | 5 | Dockerfile and CI/CD per repository | Pending | See [CI/CD and branching](#cicd-and-branching) |
 | 6 | Docs and ADR (monorepo vs organization) | Pending | |
 | 7 | Later: cross-repository end-to-end tests | Postponed | |
-| 8 | Exercise catalog: global catalog, aliases, open library, unit validation | Spec ready; 26 decisions taken, no open items | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
+| 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | In progress: 1a and 1b merged; 1c-1g being built (see [Next steps](#next-steps)) | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
 
 Phase 2 was planned to finish in the monorepo before the split; it was decided on 2026-12-13 to split
 first and finish it per repository. Phase 3 shares the OAuth work with phase 2
@@ -89,6 +132,8 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-13 | Migration decisions (OAuth client, legacy data, naming, webhooks): see the migration spec. |
 | 2026-12-13 | Secret rotation and the private thesis backup are deferred; secrets will be set again in Dokploy. |
 | 2026-12-23 | Exercise catalog goals agreed (global catalog, Calendar history kept through aliases, open library as standard, tracking-type set model, admin panel review, i18n-ready names). Decisions 1-22 taken (English canonical names, names as DB translations, per-user language, no rewrite of old events, free-exercise-db data, custom entries for unmatched owner exercises, request flow kept, pending-mapping list, translation files, per-unit validation, RESTRICT cascades, secondary muscles, exercise detail screen with body figure, library fully local and offline); principle: modular, simple, scalable. |
+| 2026-12-23 | Set model redesign (decisions 23-26): `reps` is a count, not a unit; one `exercise_sets` row per set with `set_number`, `reps`, `weight_kg`, `duration_s`, `distance_m`; sets per muscle is the common volume metric, load/time/reps per exercise type, seconds never added to kg; legacy rows keep the old formula; cardio becomes its own category outside muscle balance. Supersedes per-unit validation (decision 11). |
+| 2026-12-23 | v1.2.0 tagged for the three services together, although the contract rename is breaking: all consumers are in-house and released at once. |
 
 ## Log
 
@@ -97,6 +142,9 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-13 | #72 | Pre-split cleanup: removed Render/Vercel/Supabase leftovers and dead `gymhub-mcp` database code, pinned `gymhub-mcp` dependencies, synced `develop` with `main`. |
 | 2026-12-13 | #73 | Migration unit 1: `backend/app/health/` with the `HealthProvider` interface and the `LegacyFitbitProvider` adapter. |
 | 2026-12-13 | split | Phase 4 done: monorepo (`develop` at `2bd652a`) split into `gymhub-org/gymhub-backend`, `gymhub-org/gymhub-frontend`, `gymhub-org/gymhub-ai`, private `gymhub-org/gymhub-tfg` and `gymhub-org/.github`. History kept, one adaptation commit per code repo. Done before finishing the Fitbit migration. |
+| 2026-12-23 | backend #25-#30, ai #15-#19, frontend #16-#19 | Fitbit removal, neutral health contract, root-only catalog writes, media retry window (14 days), test audit phases 1 and 2. Released as v1.2.0. |
+| 2026-12-23 | .github #10, #11 | Exercise catalog spec and set model redesign. |
+| 2026-12-23 | backend #31, #33 | Catalog phase 1a (`app/catalog/` package, names, resolvers, migration) and 1b (catalog API, `/exercises/resolve`, user locale). Not deployed. |
 
 ## Known issues
 
