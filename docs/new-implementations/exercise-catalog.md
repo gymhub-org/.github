@@ -1,8 +1,8 @@
 # Exercise catalog: global catalog, aliases, open library
 
-Status: **approved; 22 decisions taken, no open items (section 4)**. Written 2026-12-23.
+Status: **approved; 26 decisions taken (2 superseded), no open items (section 4)**. Written 2026-12-23; set model redesigned 2026-12-23 (decisions 23-26).
 
-Decisions 1-22 were taken by the owner on 2026-12-23 (section 4). Guiding principle: **as modular, simple and
+Decisions 1-26 were taken by the owner on 2026-12-23 (section 4); 23-26 redesign the set model (2.5) and supersede 11 and 14. Guiding principle: **as modular, simple and
 scalable as possible**.
 
 This spec is self-contained and shippable **with today's code layout** (no Alembic, no feature slices).
@@ -19,7 +19,7 @@ Paths are relative to each repository's root. References point to `origin/main` 
 |---|---|---|
 | `muscles` | `id`, `name` (unique). Seeded with 10 Spanish names at startup. | `app/models.py:74-82`, `app/routers/exercises.py:91-94,112-122` |
 | `exercises` | `id`, `name` **unique, global**, `muscle_id` (FK, `ON DELETE CASCADE`), `video_url_1/2`, `image_url`, `media_fetched_at`. No owner, slug, alias, translation, source or status. | `app/models.py:84-99` |
-| `exercise_sets` | `workout_id`, `exercise_id` (FK, cascade), `value` (**one number as text**), `measurement` (**free text**), `is_completed`. | `app/models.py:101-114` |
+| `exercise_sets` | `workout_id`, `exercise_id` (FK, cascade), `value` (**one number as text**), `measurement` (**free text**: `kg`, `reps`, `s`, `min`... a rep count is stored as if it were a unit), `is_completed`. | `app/models.py:101-114` |
 | `exercise_requests` | `type` (`exercise` or `muscle_with_exercise`), `exercise_name`, `muscle_id`/`muscle_name`, `status`, review fields, `exercise_id` set on approval. | `app/models.py:188-207` |
 
 - The 10 muscles are `pecho, hombro, triceps, biceps, espalda, abdomen, gluteos, femoral, cuadriceps, gemelos`
@@ -109,9 +109,10 @@ is in the **code paths** that create and match exercises (by unique `name`), not
 
 | Table | Change |
 |---|---|
-| `workouts`, `exercise_sets`, `fitbit_data`, `sleep_logs`, `daily_health`, `weight_logs`, `chat_*`, `user_feedback`, `user_tokens`, `exercise_requests` | **Unchanged** (columns, types, data). The only change near them is the FK rule of `exercise_sets.exercise_id` (Phase 3, 2.6). |
-| `muscles` | `name` unchanged; **+ `slug`** |
-| `exercises` | `name`, `muscle_id` (stays THE primary muscle), media columns unchanged; **+ `slug`, `source`, `source_id`, `status`, `default_unit`**, and the library info `level`, `equipment`, `mechanic`, `force`, `category` (nullable codes) |
+| `workouts`, `fitbit_data`, `sleep_logs`, `daily_health`, `weight_logs`, `chat_*`, `user_feedback`, `user_tokens`, `exercise_requests` | **Unchanged** (columns, types, data). The only change near them is the FK rule of `exercise_sets.exercise_id` (Phase 3, 2.6). |
+| `exercise_sets` | **Additive set model (2.5)**: `+ set_number`, `+ reps`, `+ weight_kg`, `+ duration_s`, `+ distance_m` (all nullable). Legacy `value` / `measurement` stay (NOT NULL, dual-written) until a later cleanup; legacy rows are backfilled into the new columns, never deleted or altered. FK rule of `exercise_id` changes in Phase 3 (2.6). |
+| `muscles` | `name` unchanged; **+ `slug`, `kind`** (`'strength'` default, `'cardio'`; 2.5) |
+| `exercises` | `name`, `muscle_id` (stays THE primary muscle), media columns unchanged; **+ `slug`, `source`, `source_id`, `status`, `tracking_type`**, and the library info `level`, `equipment`, `mechanic`, `force`, `category` (nullable codes) |
 | `users` | **+ `locale`** |
 | New tables | `exercise_names`, `muscle_names`, `exercise_muscles`, `exercise_instructions` (and nothing else) |
 
@@ -127,7 +128,7 @@ exercises      + slug              unique; stable identity, never shown
                + source            'legacy' | 'free-exercise-db' | 'custom'
                + source_id         id inside the source (NULL for legacy/custom)
                + status            'active' | 'pending'    (pending = unknown name from a Calendar sync, 2.3)
-               + default_unit      'kg' | 'reps' | 's' | 'min'
+               + tracking_type     'weight_reps' | 'reps' | 'duration' | 'weight_duration' | 'cardio'   (replaces the old default_unit idea, 2.5)
                name                kept; becomes the canonical ENGLISH name (compatibility copy of the `en` row)
                + level, equipment, mechanic, force, category    library info as short **codes**
                                    (beginner|intermediate|expert, body-only|barbell|..., compound|isolation,
@@ -163,7 +164,7 @@ exercise_instructions (exercise_id, locale, steps)   steps = the instructions, o
   per-user exercises are a later feature (2.7).
 - `exercises.name` keeps its unique constraint (no schema change to it). The library import keeps names unique
   (the filtered library has no duplicate names; a collision with a custom exercise is resolved in the Phase 4a report).
-- Nothing in `exercise_sets` changes, so no history row is ever rewritten by a schema step.
+- `exercise_sets` only **gains nullable columns** (2.5); no history row is ever deleted or rewritten, legacy `value` / `measurement` stay as they are.
 
 ### 2.2 The package `app/catalog/`
 
@@ -223,7 +224,7 @@ because every Calendar description already written is Spanish.
 **Calendar write-back** (`generate_calendar_description`, `app/calendar_utils.py:274-340`): exercise and
 muscle names use the **user's language** (`display_name`). Fixed words stay exactly as today and are **not
 localized** because the parser depends on them: the `[GymHub]` tag, the ` - ` separator, completion marks,
-canonical units and the `[Fitbit]` block keys (`Calorias`, `FC Media`, `Duracion`, `Actividad`, `AZM ...`).
+the `kg` / `s` unit letters and the `[Fitbit]` block keys (`Calorias`, `FC Media`, `Duracion`, `Actividad`, `AZM ...`).
 
 **Calendar parsing** is language-agnostic through the two resolvers. The event filter that today requires a
 Spanish muscle word (`workouts.py:829-830`) uses `resolve_muscle` too.
@@ -268,26 +269,85 @@ later, optional feature (2.7).
   stored as codes and translated by the **frontend i18n** bundles (about 35 short labels per language).
 - Exercise and muscle **names live in the DB**; **every other text lives in the frontend i18n bundles**.
 
-### 2.5 Set-value validation per unit (decision 11)
+### 2.5 Set model, tracking types and metrics (decisions 23-26)
 
-Canonical units: `kg`, `reps`, `s`, `min` (what the frontend, cardio and the MCP already produce). Inbound
-aliases are normalized once in `app/set_values.py` (`rep` -> `reps`, `seg`/`sec` -> `s`, `mins` -> `min`, `kgs` -> `kg`).
+**`reps` is a count, not a unit.** One `exercise_sets` row = **one set**:
 
-| Unit | Each piece (after splitting `45-50`) must be | Limit (proposal) |
+| Column | Type | Meaning |
 |---|---|---|
-| `kg` | finite number >= 0 (decimal comma or apostrophe accepted, existing rule) | <= 1000 |
-| `reps` | **integer** >= 0 (`12.5` rejected) | <= 1000 |
-| `s` | finite number >= 0 | <= 86400 |
-| `min` | finite number >= 0 | <= 1440 |
+| `set_number` | int | order of the set inside that exercise in that workout (1, 2, 3...) |
+| `reps` | int, optional | repetitions |
+| `weight_kg` | float, optional | load in kg |
+| `duration_s` | float, optional | time in seconds |
+| `distance_m` | float, optional | distance in metres (cardio) |
+| `is_completed` | bool | unchanged |
+| `value`, `measurement` | text | **legacy**, kept and dual-written (below) |
 
-- `0` stays valid for every unit (stored today for a completed set without load).
-- REST (`POST/PUT /workouts`): unknown unit or invalid piece -> **422** (extends `app/schemas.py:62-69`). The
-  Calendar import stays **tolerant**: an invalid piece counts as an unrecognised line and existing sets are
-  kept (`app/routers/workouts.py:922-935`).
-- **Existing rows are never rewritten**; a read-only report lists rows that would be invalid today.
-- `exercises.default_unit` is advice for the UI and the MCP (replacing the hardcoded `"kg"`). It is filled from
-  the library (cardio -> `min`, `body only` -> `reps`, else `kg`) and, for existing exercises, from the **most
-  used unit of their sets**.
+The number of sets is the row count, so **`SETS_PER_EXERCISE = 4` (`app/routers/analytics.py:19`) goes away**.
+Examples: bench 10 @ 40, 10 @ 45, 8 @ 40 = 3 rows; 10 pull-ups = 1 row with only `reps`; weighted pull-ups
+8 reps + 10 kg = 1 row with `reps` + `weight_kg`; plank 3 x 20 s = 3 rows with only `duration_s`.
+
+**Tracking type.** Each exercise declares how its sets are logged (`exercises.tracking_type`, replacing
+`default_unit`; decision 24). It drives validation and the UI form:
+
+| `tracking_type` | Required | Allowed extra |
+|---|---|---|
+| `weight_reps` | `reps`, `weight_kg` | - |
+| `reps` | `reps` | `weight_kg` (extra load) |
+| `duration` | `duration_s` | - |
+| `weight_duration` | `weight_kg`, `duration_s` | - |
+| `cardio` | `duration_s` and/or `distance_m` (at least one) | - |
+
+Every other field is rejected. Numbers must be finite and >= 0 (`0` stays valid), `reps` an integer; limits
+(proposal): `reps` <= 1000, `weight_kg` <= 1000, `duration_s` <= 86400, `distance_m` <= 1,000,000.
+Library mapping (inside the adapter, reviewed overrides in a small map): category `cardio` -> `cardio`; force
+`static` -> `duration`; equipment `body only` -> `reps`; anything else -> `weight_reps`. Existing exercises:
+the tracking type of their most used `measurement` (`kg` -> `weight_reps`, `reps` -> `reps`, `s`/`min` ->
+`duration`; fallback `weight_reps`); the owner reviews the exceptions.
+
+**Metrics** (never mix units):
+
+- **Sets per muscle** is the common volume metric (muscle balance, weekly summary): one completed row = one set.
+- **Load** = sum(`reps` x `weight_kg`) over weighted sets only. **Time** = sum(`duration_s`) for duration sets.
+  **Reps** = sum(`reps`) for bodyweight sets. Seconds are never added to kg. Bodyweight load
+  (`reps` x (body weight + extra)) is a later option, not part of this spec.
+- A "performed" set is `is_completed` = true (the pre-flight compares `is_completed` with `value > 0`).
+- **Legacy rows** (no `reps`) keep the **old formula** (mean weight of the group x 4) so history and charts do
+  not jump. This leaves one visible discontinuity at the boundary (old "volume" vs reps x kg differ by roughly
+  an order of magnitude), so volume points carry an additive `volume_kind: 'legacy' | 'load'` and the frontend
+  annotates the boundary. Muscle balance moves to sets per muscle; `MuscleBalancePoint` gets an additive `sets`
+  field and the old `volume` stays for old clients. `max-lifts`, `weight-progress` and `exercise-history`
+  become tracking-type aware (metric field + unit); `summary` adds `total_sets`.
+
+**Legacy migration** (additive, idempotent, one guarded step in `app/catalog/migrations.py`; no Alembic):
+each existing row is **kept** and its `value` copied into the matching field by `measurement`: `kg` ->
+`weight_kg`, `s` -> `duration_s`, `min` -> `duration_s` x 60, `reps` -> `reps`; **`reps` stays empty for
+weighted legacy rows** (the real count was never stored). `set_number` is backfilled per (workout, exercise)
+in an **arbitrary but stable order** (rows have no `created_at`; ids are UUIDs); analytics never depend on it.
+New rows **dual-write** `value` / `measurement` (NOT NULL today) so reverting to old code keeps working, and the
+API accepts and returns both shapes during the transition. Rollback = revert the code; the legacy columns
+and data are untouched. A later cleanup PR (not scheduled) drops `value` / `measurement`.
+
+**Calendar notation** (Phase 2, row 2c): the parser also accepts `Press banca 40x10, 45x10, 40x8` and
+`Plancha 3x20s`. Grammar: tokens are separated by `,` or `;` (decimal comma only between digits, no space).
+It **tokenizes the raw text first and interprets it after resolving the exercise's tracking type**:
+`weight_reps`: `40x10` = weight x reps (kg implied, `40kgx10` accepted); `reps`: `3x10` = 3 sets of 10 reps,
+`10, 8, 8` = reps per set, `10kgx8` = +10 kg x 8 reps; `duration`: `3x20s` = 3 sets of 20 s. Old
+`45-50kg` lines keep parsing as legacy rows. The new `AxB` (digit before `x`) must coexist with the existing
+rule that drops lines matching `\bx\d+\b` (a legacy set-count suffix like `x4`, `app/calendar_utils.py`
+step 6): that rule only fires for an `x` **not** preceded by a number. Write-back (`generate_calendar_description`)
+prints the new notation; round-trip tests (generate -> parse = same sets) cover every tracking type.
+
+**Cardio** (decision 26). Today it is a hardcoded fallback that creates an exercise `cardio` under muscle
+`abdomen` (`app/routers/workouts.py:~487-526`, duplicated in `app/routers/workout_health_sync.py:~1004-1033`,
+root-only creation), stores minutes as `value` with `measurement='min'` and sums them as kg in muscle balance
+and volume. Target: `muscles.kind` (`'strength'` default | `'cardio'`, additive) plus a `cardio` muscle row
+guaranteed by the migration; muscle balance filters `kind = 'strength'`; **one shared service**
+(`app/services/cardio.py`: `record_cardio_set(db, workout, health)`) replaces both copies, needs no
+`is_root`, and writes a set with `duration_s` and `distance_m` (`fitbit_data.distance_km` x 1000); calories and
+heart rate stay read from `fitbit_data`. Cardio metrics come from duration, distance and calories. The
+migration reassigns the existing `cardio` exercise from `abdomen` to the cardio muscle, sets its tracking type
+to `cardio` and converts its `min` rows to `duration_s`.
 
 ### 2.6 Cascades (decision 12)
 
@@ -306,8 +366,8 @@ enforce FKs by default, so a dedicated test turns `PRAGMA foreign_keys=ON`.
 
 Private per-user exercises and `owner_id`; a merge log and exact-revert columns (rollback is the `pg_dump` plus
 the JSON report of the mapping script); a staging table for import candidates; per-entry licence columns; the
-"rewrite my events" button; a second library adapter; extra muscles beyond the 10; weighted analytics volume
-(2.1); a body-figure screen for muscles the library has but we do not (forearms, neck). Each can be added later without changing what is built here.
+"rewrite my events" button; a second library adapter; extra muscles beyond the 10; bodyweight load
+(2.5); a body-figure screen for muscles the library has but we do not (forearms, neck). Each can be added later without changing what is built here.
 
 ### 2.8 Muscle taxonomy
 
@@ -417,15 +477,20 @@ There is **no Alembic**. `app/main.py` runs, on every start of the single `uvico
 
 | PR | Repo | Content | Tests (first) |
 |---|---|---|---|
-| 1a | backend | Unit validation: `app/set_values.py` (`UNITS`, `normalize_unit`, `validate_value_for_unit`), `ExerciseSetCreate` validates unit + value, Calendar import normalizes unit aliases, read-only `scripts/report_invalid_sets.py`. No migration. | Table-driven per unit (valid, invalid, boundary, `0`, decimal comma, ranges `45-50`, `reps` with `12.5` -> 422, unknown unit -> 422); **CRUD read-back** (POST then GET returns normalized value and unit; PUT; DELETE); not-allowed (invalid value on update leaves stored sets untouched); Calendar import keeps stored sets on an invalid piece. |
-| 1b | backend | The `app/catalog/` package skeleton: models, `names.py` (normalize + resolvers + `display_name`), `migrations.py`. Columns and tables from 2.1; `users.locale` (existing users `es`); backfill: muscle slugs and `es`/`en` muscle names from a static map; exercise `slug` (collision suffix), `source = 'legacy'`, `status = 'active'`, one `es` name row per existing exercise (its current name), `default_unit` = most used unit of its sets (fallback `kg`); `cardio` guaranteed to exist; muscle aliases replacing the hardcoded map. | Migration test from the **current** schema built with raw DDL + fixture rows, run twice: counts equal, every exercise has slug + `es` name, second run is a no-op, `exercise_sets` untouched. Resolver table-driven: accents, case, punctuation, plural-as-alias, user's locale wins, narrowing by muscle, `ambiguous`, `unknown`, never fuzzy. Locale resolution order; unsupported locale falls to `en`. |
-| 1c | backend | API: `slug`, `display_name`, `default_unit` on `GET /exercises` and `/muscles`; `GET /exercises/resolve`; `PUT /users/me/locale`; Google locale stored at first login. | Old response fields identical; `display_name` for `es`, `en`, unsupported locale, item with no translation; locale read-back; invalid locale -> 422; resolve returns candidates for an ambiguous text and writes nothing. |
-| 1d | ai | `_find_exercise_by_name` / `_resolve_exercise_id` call `GET /exercises/resolve`; ambiguity returns the candidate list instead of the first substring hit; unit from `default_unit`. | Ambiguity never writes a guess; existing MCP tests adjusted. |
+| 1a | backend | The `app/catalog/` package: models, `names.py` (normalize + resolvers + `display_name`), `migrations.py`. Tables and columns from 2.1 **without `default_unit`**; `users.locale` (existing users `es`); backfill: muscle slugs and `es`/`en` muscle names from a static map; exercise `slug` (collision suffix), `source = 'legacy'`, `status = 'active'`, one `es` name row per existing exercise; muscle aliases replacing the hardcoded map. Reuses the local `feat/catalog-package` work rebased **without** the unit-validation commit. | Migration test from the **current** schema built with raw DDL + fixture rows, run twice: counts equal, every exercise has slug + `es` name, second run is a no-op, `exercise_sets` untouched. Resolver table-driven: accents, case, punctuation, plural-as-alias, user's locale wins, narrowing by muscle, `ambiguous`, `unknown`, never fuzzy. Locale resolution order; unsupported locale falls to `en`. |
+| 1b | backend | Catalog API: `slug`, `display_name` on `GET /exercises` and `/muscles`; `GET /exercises/resolve`; `PUT /users/me/locale`; Google locale stored at first login. Reuses `feat/catalog-api` minus the `default_unit` field. | Old response fields identical; `display_name` for `es`, `en`, unsupported locale, item with no translation; locale read-back; invalid locale -> 422; resolve returns candidates for an ambiguous text and writes nothing. |
+| 1c | ai | `_find_exercise_by_name` / `_resolve_exercise_id` call `GET /exercises/resolve`; ambiguity returns the candidate list instead of the first substring hit. No unit dependency. | Ambiguity never writes a guess; existing MCP tests adjusted. |
+| 1d | backend | **Set model schema + migration** (2.5): `exercise_sets` columns, `exercises.tracking_type`, `muscles.kind`; backfill of legacy rows and of tracking types (most used `measurement`); dual-write helper for `value` / `measurement`. Nothing reads the new columns yet. | Migration test from raw DDL + fixture rows with every legacy `measurement` (`kg`, `reps`, `s`, `min`, odd strings), run twice: every row kept, `weight_kg` / `duration_s` / `reps` filled as in 2.5, `reps` empty for weighted rows, `min` -> seconds, `set_number` unique per (workout, exercise), second run a no-op. |
+| 1e | backend | **Tracking-type validation + REST** (replaces the old unit-validation PR; the local `feat/set-unit-validation` is superseded, only the idea of `scripts/report_invalid_sets.py` is reused as a read-only report): `ExerciseSetCreate/Update` accept the new fields and the legacy `value` + `measurement` pair, validate required/allowed fields per tracking type, dual-write legacy columns, return both shapes. | Table-driven per tracking type (valid, missing required, not-allowed field -> 422, boundaries, `0`); **CRUD read-back** (POST then GET returns the same fields; PUT; DELETE); legacy-shape payload still creates a valid row; not-allowed (invalid update leaves stored sets untouched). |
+| 1f | backend | **Analytics** (2.5): sets / load / time / reps metrics, `SETS_PER_EXERCISE` removed, legacy formula for rows without `reps`, additive `volume_kind`, `sets` and `total_sets` fields, muscle balance excludes `kind = 'cardio'`, tracking-type-aware `max-lifts`, `weight-progress`, `exercise-history`. | Golden tests on a fixture of legacy + new rows: legacy-only data gives **identical** outputs to today; mixed data matches hand-computed values; cardio never enters muscle balance; seconds never added to kg. |
+| 1g | backend | **Cardio** (2.5): shared `record_cardio_set` service, `cardio` muscle + exercise guaranteed by migration, the existing `cardio` exercise reassigned and its `min` rows converted, both hardcoded fallbacks removed (no `is_root`). | Google Health sync and manual cardio create identical sets; migration idempotent; muscle balance before/after identical for strength; existing cardio history preserved. |
+| 1h | frontend + ai | Clients: set form and card by tracking type (`EditBody.tsx`, `useWorkoutEdit.ts`, `types.ts`, `WorkoutCardBody.tsx`, services), boundary annotation for `volume_kind`; MCP `create_workout`, `add_set_to_workout`, `get_exercise_history` use the new fields and the tracking type instead of `"kg"`. | Component tests per tracking type; MCP tests for each; an old-shape payload still works until the cleanup. |
 
 - **Pre-flight (production, read-only)**: distribution of `measurement`; count of values failing the new rules;
-  exercise and set counts; `\d exercises` and `\d exercise_sets` (constraint names for Phase 3). Numbers go in the PR description.
-- **Rollback**: revert the code (1a, 1c, 1d). 1b: revert the code; the new tables and nullable columns are inert.
-- **Risks**: 1a rejects a unit some client still sends (mitigated by the pre-flight); slug collisions in the backfill (tested).
+  exercise and set counts; `is_completed` versus `value > 0`; rows whose `value` is not a number; the `cardio` exercise and its sets; `\d exercises` and `\d exercise_sets` (constraint names for Phase 3). Numbers go in the PR description.
+- **Rollback**: revert the code of any PR (1a-1h). New tables and nullable columns are inert and the legacy `value` / `measurement` columns are never touched, so old code keeps working.
+- **Order**: 1a -> 1b -> 1c are independent of the set model and can ship first; 1d -> 1e -> 1f -> 1g -> 1h are sequential (1h may start once 1e is merged). The local backend branches must be rebased onto `origin/main` before publishing.
+- **Risks**: history discontinuity between the legacy and the new volume formula (marked by `volume_kind`); arbitrary legacy `set_number` order; a wrong inferred tracking type (owner reviews the exceptions); clients that still send the legacy shape (accepted during the transition); slug collisions in the backfill (tested).
 
 ### Phase 2 - Map the existing Calendar history
 
@@ -435,6 +500,7 @@ write through the resolver. **Nothing is written to the Calendar by the mapping.
 | PR | Repo | Content | Tests (first) |
 |---|---|---|---|
 | 2a | backend | Calendar sync uses `catalog.resolve_*` (any-language parsing, muscle and event filter included); write-back prints names in the user's locale, fixed words unchanged. **Unknown-line behaviour is unchanged in this PR** (pure refactor that makes names and aliases effective). | **Language cases**: a Spanish event with locale `en` and an English event with locale `es` import identical sets; write-back in `es` and `en` round-trips (generate -> parse = same sets) for every seeded exercise; a text that exists in both languages resolves to the user's locale; a text mapping to two exercises is narrowed by the line's muscle, else reported and **existing sets kept**; changing `users.locale` then syncing creates no duplicate workout and loses no set; fixed words identical in both locales. |
+| 2c | backend + frontend | Calendar notation for the set model (2.5): `Press banca 40x10, 45x10, 40x8`, `Plancha 3x20s`, tokenize-then-interpret by tracking type, legacy `45-50kg` and the `x4` drop rule preserved; write-back in the new notation. | Table-driven grammar per tracking type; legacy lines parse as before; `x4` still dropped; round-trip generate -> parse = same sets for every tracking type; unknown line keeps existing sets. |
 | 2b | backend | `catalog/data/owner-exercises.json` (reviewed by the owner: legacy name -> `slug`, English name, aliases, duplicate groups) and `scripts/map_owner_history.py` (`--dry-run` default, `--apply`): sets `exercises.name` to the English name, adds the `en` name and the Spanish name/aliases, merges duplicate groups through `catalog.merge`, writes a JSON report of every moved set id. | Run on a restored production snapshot first. Before/after invariants: sets per user; sets per (user, month, muscle); sum of numeric `value` per unit; max per exercise group; workouts count; `/analytics/max-lifts` and `/frequency` equal after folding merged names. Cross-muscle merge refused unless flagged. |
 | 2c | backend | `POST /exercises/standardize` becomes a thin wrapper over `catalog.merge` (keeps the old name as an alias instead of losing it). | Merge, then sync of an event still written with the **old name** maps to the merged exercise (today it recreates the deleted exercise). |
 
@@ -459,7 +525,7 @@ Calendar stays as an optional workout source and export; it stops creating catal
 
 | PR | Repo | Content | Tests (first) |
 |---|---|---|---|
-| 4a | backend | `CatalogSource` + `FreeExerciseDbSource` (reads the vendored, filtered, pinned snapshot `data/free-exercise-db.json` (713 `strength`, `powerlifting`, `olympic weightlifting`, `strongman`, `cardio` entries with **every field later phases use**: id, name, category, level, mechanic, force, equipment, primary and secondary muscles, instructions; about **0.7 MB**, 130 KB gzipped); muscle and unit mapping inside the adapter) + `importer.run(dry_run=True)` + `NOTICE`. Rules: **link** when the normalized English name (or an alias in any locale) matches **and** the muscle group is the same -> attach `source`/`source_id`; **create** (`source = 'free-exercise-db'`, `default_unit` from category/equipment) when nothing matches; **existing exercises with no match stay custom, nothing is lost**; possible duplicates (token similarity >= 0.90, same muscle) are listed in the report only, for root to merge later. **Nothing reads the network**, at runtime, at import or in tests (2.10). Also creates `exercise_muscles`, `exercise_instructions` and the info columns, fills primary + secondary muscles (mapped, deduplicated, `exercises.muscle_id` = first primary), the info codes and the English instructions, and adds one `primary` row for every legacy exercise. | **The tests load the real vendored snapshot** (the whole file, or a slice selected at test time by a rule such as "first entry per category plus every entry with an unmapped muscle"), never a hand-written sample; golden set = the owner's real list (expected links reviewed by hand; a run linking under ~60% flags a mapping bug); idempotent re-run; auto-link never crosses muscle groups; the only hand-made fixture is a tiny fake `CatalogSource` that proves the importer is source-agnostic; **schema test** (2.10) fails when the file stops matching the expected shape. Invariant: every exercise has exactly one `exercise_muscles` row for `muscle_id` with role `primary`, and no (exercise, muscle) pair twice; Barbell Deadlift-style entry gets three primary rows; `lats` + `middle back` become one `back` row; a muscle that is both primary and secondary is stored once as primary; unmapped muscles are reported, never stored; analytics outputs identical before and after the import; unknown enum values go to the report. |
+| 4a | backend | `CatalogSource` + `FreeExerciseDbSource` (reads the vendored, filtered, pinned snapshot `data/free-exercise-db.json` (713 `strength`, `powerlifting`, `olympic weightlifting`, `strongman`, `cardio` entries with **every field later phases use**: id, name, category, level, mechanic, force, equipment, primary and secondary muscles, instructions; about **0.7 MB**, 130 KB gzipped); muscle and tracking-type mapping inside the adapter) + `importer.run(dry_run=True)` + `NOTICE`. Rules: **link** when the normalized English name (or an alias in any locale) matches **and** the muscle group is the same -> attach `source`/`source_id`; **create** (`source = 'free-exercise-db'`, `tracking_type` from category/equipment (2.5)) when nothing matches; **existing exercises with no match stay custom, nothing is lost**; possible duplicates (token similarity >= 0.90, same muscle) are listed in the report only, for root to merge later. **Nothing reads the network**, at runtime, at import or in tests (2.10). Also creates `exercise_muscles`, `exercise_instructions` and the info columns, fills primary + secondary muscles (mapped, deduplicated, `exercises.muscle_id` = first primary), the info codes and the English instructions, and adds one `primary` row for every legacy exercise. | **The tests load the real vendored snapshot** (the whole file, or a slice selected at test time by a rule such as "first entry per category plus every entry with an unmapped muscle"), never a hand-written sample; golden set = the owner's real list (expected links reviewed by hand; a run linking under ~60% flags a mapping bug); idempotent re-run; auto-link never crosses muscle groups; the only hand-made fixture is a tiny fake `CatalogSource` that proves the importer is source-agnostic; **schema test** (2.10) fails when the file stops matching the expected shape. Invariant: every exercise has exactly one `exercise_muscles` row for `muscle_id` with role `primary`, and no (exercise, muscle) pair twice; Barbell Deadlift-style entry gets three primary rows; `lats` + `middle back` become one `back` row; a muscle that is both primary and secondary is stored once as primary; unmapped muscles are reported, never stored; analytics outputs identical before and after the import; unknown enum values go to the report. |
 | 4b | backend | `scripts/generate_translations.py`, `data/translations/es.json` (owner names `reviewed`, the rest machine-generated then reviewed in the PR), `translations.load()` at startup, supported-locales constant, runbook "add a language". `instructions[]` are part of the file and loaded into `exercise_instructions`. | Loader twice = same state; never deletes rows added by `merge`; every library slug has an `en` name; a fixture locale `xx` works with no code change; a Calendar line in a machine alias resolves. Loader never overwrites a different locale's steps; missing locale falls back to `en`; the batch script only generates missing slugs. |
 | 4c | frontend | Exercise search/browse over the larger catalog with `display_name` (search through `/exercises/resolve` and the existing filter); no new admin screens. | RTL: search by alias in both languages; fallback to English. |
 
@@ -491,7 +557,7 @@ shipped, the labels live in one frontend map shaped as i18n keys so moving them 
 **Backend** (small read API, one endpoint): `GET /exercises/{id}?lang=` returns
 
 ```
-{ id, slug, name, display_name, default_unit,
+{ id, slug, name, display_name, tracking_type,
   muscles: [{ slug, display_name, role: "primary" | "secondary" }],
   info: { level, equipment, mechanic, force, category },          // codes, translated by the frontend
   instructions: ["step 1", ...], instructions_locale: "es" }      // requested locale, else en
@@ -577,10 +643,10 @@ background (`docs/UI/data-analysis-design-principles.md`). (5) The screen works 
 | 8 | Admin keeps request approval and merge; manual catalog create/edit removed after the import | Phase 5 |
 | 9 | Unknown Calendar names are not auto-created as catalog exercises: they go to a pending-mapping list for root; sets are kept | 2.3, 3a |
 | 10 | Spanish translations generated once into a reviewable file in the repo that the import loads; a new language is a new file | 2.4, 4b |
-| 11 | Set `value` validated per unit with a default unit per exercise | 2.5, 1a |
+| 11 | ~~Set `value` validated per unit with a default unit per exercise~~ **Superseded by 23-24** | 2.5, 1e |
 | 12 | `RESTRICT` between exercise and sets at DB level, matching the API 409 | 2.6, 3c |
 | 13 | **(O1)** No library images for now; keep YouTube/Pexels; a later wger images-only adapter stays possible | 2.9 |
-| 14 | **(O2)** Canonical unit `reps` (accept `rep`), limits as in 2.5 (confirm against the Phase 1 pre-flight) | 2.5, 1a |
+| 14 | ~~**(O2)** Canonical unit `reps`~~ **Superseded by 23**: `reps` is a count column, not a unit | 2.5 |
 | 15 | **(O3)** Keep the order (Phase 3 then 4) and release them close together | 3 |
 | 16 | **(O4)** Keep the 10 muscles; library muscles outside them are skipped and reported | 2.8 |
 | 17 | **(O5)** Calendar import and write-back stay optional | 2.3 |
@@ -589,6 +655,10 @@ background (`docs/UI/data-analysis-design-principles.md`). (5) The screen works 
 | 20 | **Local and offline library**: vendored, pinned snapshot with every needed field; no network at runtime, import or test; tests use the real snapshot; refresh by script plus schema test; body figure bundled, never from a CDN; only YouTube/Pexels and Google stay online | 2.10, 4a, 6b |
 | 21 | **(O6)** Body figure: `react-muscle-highlighter` behind our `MuscleFigure` adapter, gated by the spike PR 6b; fallback own SVG, then `react-body-highlighter` | Phase 6 |
 | 22 | **(O7)** Instructions translations: review the owner's exercises, the most used ones and a 5% sample; ship the rest as `reviewed: false` machine text | 2.4 |
+| 23 | **(owner, 2026-12-23)** `reps` is a count, not a unit: one `exercise_sets` row per set with `set_number`, optional `reps`, `weight_kg`, `duration_s`, `distance_m`; `SETS_PER_EXERCISE` removed; legacy `value` / `measurement` kept and dual-written | 2.5, 1d |
+| 24 | **(owner, 2026-12-23)** Each exercise has a `tracking_type` (`weight_reps`, `reps`, `duration`, `weight_duration`, `cardio`) replacing `default_unit`; it drives validation and the set form | 2.5, 1e |
+| 25 | **(owner, 2026-12-23)** Metrics: sets per muscle is the common volume; load = sum(reps x kg) on weighted sets only; time and reps separate; legacy rows keep the old formula so history does not jump; Calendar accepts `40x10, 45x10` and `3x20s` and writes the same | 2.5, 1f, 2c |
+| 26 | **(owner, 2026-12-23)** Cardio becomes its own kind outside muscle balance (`muscles.kind`), one shared service for Google Health, no `is_root`, existing cardio exercise migrated | 2.5, 1g |
 
 ### Still open
 
@@ -608,7 +678,7 @@ Relation to [`refactor-plan.md`](refactor-plan.md) (phases 3-5, section 9):
 | i18n Phase 3 (`users.locale`, error codes, "slug + translation tables") | Same direction. This spec owns catalog names and Calendar language; the refactor's i18n phase owns UI strings and error codes. `users.locale` is shared: the first PR to land creates it |
 | Alembic (B-29) assumed by C-1/L-1 | Not required (3.0); same SQL becomes revisions if B-29 lands first |
 | Feature slices (`catalog/*`) | `app/catalog/` is that slice, built to the `app/health/` pattern |
-| **Q1** volume = `kg` sets only | **Unblocked by 1a** (validated canonical units); recommend confirming Q1 as proposed |
+| **Q1** volume = `kg` sets only | **Resolved by the set model (2.5)**: sets per muscle is the common metric, load counts weighted sets only (reps x kg), legacy rows keep the old formula |
 | **Q3** share-alike | **Resolved by decision 5**: with free-exercise-db data (Unlicense) there is no share-alike obligation |
 | **Q4** media policy | = **O1** |
 | Q2, Q5, Q6 | Unrelated (Q6, `GET /muscles` auth: the data is public, keeping it public is acceptable) |
