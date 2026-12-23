@@ -12,3 +12,4 @@ Cross-cutting specs. They were written in the monorepo, so file paths inside the
 - [`migration-google-health-api.md`](migration-google-health-api.md) — Fitbit → Google Health API migration (active).
 - [`feature-ai-chatbot.md`](feature-ai-chatbot.md) — AI chatbot design (historical).
 - [`fix-security-hardening.md`](fix-security-hardening.md) — security hardening plan (historical).
+- [`exercise-catalog.md`](exercise-catalog.md) — global exercise catalog, aliases, open library import and set-value validation (proposal).
