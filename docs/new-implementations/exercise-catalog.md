@@ -1,8 +1,8 @@
 # Exercise catalog: global catalog, aliases, open library
 
-Status: **approved; 19 decisions taken, 2 small open items (section 4, O6-O7)**. Written 2026-12-23.
+Status: **approved; 20 decisions taken, 2 small open items (section 4, O6-O7)**. Written 2026-12-23.
 
-Decisions 1-19 were taken by the owner on 2026-12-23 (section 4). Guiding principle: **as modular, simple and
+Decisions 1-20 were taken by the owner on 2026-12-23 (section 4). Guiding principle: **as modular, simple and
 scalable as possible**.
 
 This spec is self-contained and shippable **with today's code layout** (no Alembic, no feature slices).
@@ -95,7 +95,9 @@ Guiding principle (owner): **as modular, simple and scalable as possible.** Conc
 2. **One** name-resolution function, used by the REST API, the Calendar sync and (through REST) the MCP tools.
 3. Translations and aliases are **one plain table per entity**, not four.
 4. The open library sits behind a `CatalogSource` adapter, so a library can be swapped or added.
-5. The minimum of new tables and columns. Every item below is needed by a phase in section 3; anything
+5. **Local and offline.** The library is a **vendored snapshot, like a dependency**: no API call at runtime, none
+   at import, none in tests, and no hand-written catalog fixtures (2.10).
+6. The minimum of new tables and columns. Every item below is needed by a phase in section 3; anything
    that no phase needs is explicitly **out of scope** (2.7).
 
 ### 2.0 What stays unchanged
@@ -176,7 +178,8 @@ app/catalog/
   merge.py        merge(db, from_ids, into_id): repoint sets, keep the old names as aliases, delete the old row
   translations.py load data/translations/<locale>.json into the names tables (idempotent)
   migrations.py   apply_catalog_migrations(conn), called once from app/main.py
-  data/           free-exercise-db.json (filtered snapshot), translations/es.json, NOTICE
+  data/           free-exercise-db.json (vendored, filtered, pinned snapshot), translations/es.json, NOTICE
+  scripts/refresh_free_exercise_db.py   (repo-level script, not imported at runtime) re-downloads and re-filters
 ```
 
 Public API (everything else is private to the package):
@@ -341,7 +344,7 @@ Decision 5 asks for the best English library with a free licence **and images**.
 | Data licence | **Unlicense** (public-domain dedication; the `LICENSE` file says "free and unencumbered software released into the public domain") for the JSON data | Creative Commons **per entry**: 830 CC-BY-SA 4.0, 132 CC-BY-SA 3.0, 26 CC0 (API field `license`) |
 | Attribution obligation for the data | **None legally**; we still ship `app/catalog/data/NOTICE` crediting the project and its upstream `wrkout/exercises.json` | **Yes**, per entry (author + licence + link), and share-alike on the redistributed data |
 | Images | **Not usable**: the README says not to assume they are public domain; open issue #13 has users reporting they resemble ExRx.net images (not FOSS) and the maintainer discussing replacing them with placeholders | 402 images over 290 exercises: licence per image, **104 without author, 46 AI-generated** |
-| Size / format | 897 exercises, one 1 MB JSON, no API | 988 exercises, public REST API (about 7 MB with all fields) |
+| Size / format | 897 exercises, one 1 MB JSON, no API (our filtered snapshot: 713 entries, 0.7 MB) | 988 exercises, public REST API (about 7 MB with all fields) |
 | Taxonomy | 17 muscle strings, maps to our 10 except 33 of 713 filtered entries | 15 muscles with ids, all map |
 
 **Recommendation: adopt free-exercise-db for the data** (rule: the licence of the *data* is clear, no
@@ -352,6 +355,41 @@ licence and an author, attributed in the UI, without touching anything else. Res
 declared Unlicense and "adapted from `wrkout/exercises.json`" (also Unlicense), but the upstream provenance of
 the text is not independently verified; a commenter on issue #13 found no sign of copied descriptions. This is my
 reading, not legal advice.
+
+### 2.10 Local and offline library
+
+**Principle: the library is a dependency we vendor, not a service we call.** GymHub works with the network cut
+for everything about the catalog.
+
+1. **Snapshot in the repo.** `app/catalog/data/free-exercise-db.json` keeps every field the catalog and Phase 6
+   need, not only names: `id`, `name`, `category`, `level`, `mechanic`, `force`, `equipment`, `primaryMuscles`,
+   `secondaryMuscles`, `instructions`. Images and image paths are **not** kept (2.9). Measured on the 713
+   filtered entries (2026-12-23): **about 709 KB minified, 768 KB indented, 131 KB gzipped**, so it is a normal
+   repository file. The `translations/<locale>.json` files add about 0.6 MB each (2.4).
+2. **No network at runtime, import or test time.** The adapter reads the file; the importer, the resolver and the
+   detail API never open a connection. A test patches the socket layer to fail on any network access during the
+   catalog test modules, so a regression is caught.
+3. **Tests use the real data.** Catalog tests load the vendored file (all of it, or a slice **selected at test
+   time by a rule** such as one entry per category plus every entry with an unmapped muscle or several primary
+   muscles). No hand-written copy of library entries exists, so fixtures cannot drift from the data. The only
+   hand-made fixture is the small fake `CatalogSource` that proves the importer is source-agnostic.
+4. **Pinned and refreshable.** The file records its origin in a header object: upstream repository, **commit
+   SHA** (today `a304abf2afcf2d2e89db658431f2a1ae52b5ebf1`, 2026-12-20), retrieval date, the filter rule and a
+   SHA-256 of the filtered content. `scripts/refresh_free_exercise_db.py --ref <sha>` downloads
+   `dist/exercises.json` at that commit, applies the same filter (categories above, dropping images), writes the
+   file and prints a diff summary (added, removed, changed exercises, new enum values, new muscles). Refreshing is a
+   deliberate PR that a person reviews; nothing refreshes by itself.
+5. **Schema test.** `test_snapshot_schema` fails when the file stops matching the expected shape: required keys
+   and types per entry, `id` unique, `level` in {beginner, intermediate, expert}, `mechanic` in {compound,
+   isolation}, `force` in {push, pull, static}, `equipment` and `category` in the known sets, every muscle string
+   either mapped (2.8) or listed as skipped, at least one primary muscle, header SHA-256 equal to the content.
+   A refresh that introduces an unknown value fails the test and forces a mapping decision.
+6. **Frontend.** The body figure is a **bundled npm dependency** (`react-muscle-highlighter`) or our own SVG,
+   imported at build time; **never loaded from a CDN** or any URL at runtime (checked in 6b by a test that
+   scans the figure's source and build output for external URLs).
+7. **What stays online** (the only remaining external pieces): the **YouTube and Pexels** media lookups
+   (`GET /exercises/{id}/media`, unchanged) and **Google** (login, Calendar, Health). Everything else about the
+   catalog, names, aliases, translations, muscles, instructions and the figure, is local.
 
 ## 3. Phases
 
@@ -421,7 +459,7 @@ Calendar stays as an optional workout source and export; it stops creating catal
 
 | PR | Repo | Content | Tests (first) |
 |---|---|---|---|
-| 4a | backend | `CatalogSource` + `FreeExerciseDbSource` (reads the vendored, filtered snapshot `data/free-exercise-db.json` of the 713 `strength`, `powerlifting`, `olympic weightlifting`, `strongman`, `cardio` entries, about 90 KB; muscle and unit mapping inside the adapter) + `importer.run(dry_run=True)` + `NOTICE`. Rules: **link** when the normalized English name (or an alias in any locale) matches **and** the muscle group is the same -> attach `source`/`source_id`; **create** (`source = 'free-exercise-db'`, `default_unit` from category/equipment) when nothing matches; **existing exercises with no match stay custom, nothing is lost**; possible duplicates (token similarity >= 0.90, same muscle) are listed in the report only, for root to merge later. Runtime never reads the network. Also creates `exercise_muscles`, `exercise_instructions` and the info columns, fills primary + secondary muscles (mapped, deduplicated, `exercises.muscle_id` = first primary), the info codes and the English instructions, and adds one `primary` row for every legacy exercise. | Adapter test with a 20-entry sample (one unmapped muscle, one cardio, one `body only`); golden set = the owner's real list (expected links reviewed by hand; a run linking under ~60% flags a mapping bug); idempotent re-run; auto-link never crosses muscle groups; a swapped fake `CatalogSource` proves the importer is source-agnostic. Invariant: every exercise has exactly one `exercise_muscles` row for `muscle_id` with role `primary`, and no (exercise, muscle) pair twice; Barbell Deadlift-style entry gets three primary rows; `lats` + `middle back` become one `back` row; a muscle that is both primary and secondary is stored once as primary; unmapped muscles are reported, never stored; analytics outputs identical before and after the import; unknown enum values go to the report. |
+| 4a | backend | `CatalogSource` + `FreeExerciseDbSource` (reads the vendored, filtered, pinned snapshot `data/free-exercise-db.json` (713 `strength`, `powerlifting`, `olympic weightlifting`, `strongman`, `cardio` entries with **every field later phases use**: id, name, category, level, mechanic, force, equipment, primary and secondary muscles, instructions; about **0.7 MB**, 130 KB gzipped); muscle and unit mapping inside the adapter) + `importer.run(dry_run=True)` + `NOTICE`. Rules: **link** when the normalized English name (or an alias in any locale) matches **and** the muscle group is the same -> attach `source`/`source_id`; **create** (`source = 'free-exercise-db'`, `default_unit` from category/equipment) when nothing matches; **existing exercises with no match stay custom, nothing is lost**; possible duplicates (token similarity >= 0.90, same muscle) are listed in the report only, for root to merge later. **Nothing reads the network**, at runtime, at import or in tests (2.10). Also creates `exercise_muscles`, `exercise_instructions` and the info columns, fills primary + secondary muscles (mapped, deduplicated, `exercises.muscle_id` = first primary), the info codes and the English instructions, and adds one `primary` row for every legacy exercise. | **The tests load the real vendored snapshot** (the whole file, or a slice selected at test time by a rule such as "first entry per category plus every entry with an unmapped muscle"), never a hand-written sample; golden set = the owner's real list (expected links reviewed by hand; a run linking under ~60% flags a mapping bug); idempotent re-run; auto-link never crosses muscle groups; the only hand-made fixture is a tiny fake `CatalogSource` that proves the importer is source-agnostic; **schema test** (2.10) fails when the file stops matching the expected shape. Invariant: every exercise has exactly one `exercise_muscles` row for `muscle_id` with role `primary`, and no (exercise, muscle) pair twice; Barbell Deadlift-style entry gets three primary rows; `lats` + `middle back` become one `back` row; a muscle that is both primary and secondary is stored once as primary; unmapped muscles are reported, never stored; analytics outputs identical before and after the import; unknown enum values go to the report. |
 | 4b | backend | `scripts/generate_translations.py`, `data/translations/es.json` (owner names `reviewed`, the rest machine-generated then reviewed in the PR), `translations.load()` at startup, supported-locales constant, runbook "add a language". `instructions[]` are part of the file and loaded into `exercise_instructions`. | Loader twice = same state; never deletes rows added by `merge`; every library slug has an `en` name; a fixture locale `xx` works with no code change; a Calendar line in a machine alias resolves. Loader never overwrites a different locale's steps; missing locale falls back to `en`; the batch script only generates missing slugs. |
 | 4c | frontend | Exercise search/browse over the larger catalog with `display_name` (search through `/exercises/resolve` and the existing filter); no new admin screens. | RTL: search by alias in both languages; fallback to English. |
 
@@ -480,14 +518,14 @@ Media has its own four states as today (`mediaState`).
 | **`react-muscle-highlighter` 1.2.0** | MIT | npm: 3 versions, latest 2026-01-06; repo pushed 2026-01-07; 52 stars; one maintainer | Peer React `^18 \|\| ^19` (we run 19); front and back views; per-part `color`, `intensity` and `styles`; slugs cover all our 10 groups (`chest, deltoids, biceps, triceps, trapezius, upper-back, lower-back, abs, obliques, gluteal, hamstring, quadriceps, calves`); README claims ARIA labels and keyboard support (**not verified by me**) | 385 KB unpacked; young project |
 | `react-body-highlighter` 2.0.5 | MIT | npm latest published **2021-07**; repo active (commits to 2026-11, 58 stars) but those changes are **not released** | Peer React `>=16`; `anterior`/`posterior`; regions `chest, front-deltoids, back-deltoids, biceps, triceps, forearm, abs, obliques, trapezius, upper-back, lower-back, gluteal, hamstring, quadriceps, calves, ...`; colour only by **frequency** (primary = listed twice) | 168 KB; we would pin a 2021 build; no accessibility support in its README |
 | `@mjcdev/react-body-highlighter` 0.0.4 | MIT | very new | - | 1.5 MB and a `ramda` dependency; not recommended |
-| Own SVG | ours | ours | Exactly our 10 groups, full control of accessibility | Needs original anatomical artwork for two views (design effort); no dependency |
+| Own SVG | ours | ours | Exactly our 10 groups, full control of accessibility, nothing to fetch | Needs original anatomical artwork for two views (design effort); no dependency |
 
 **Recommendation: `react-muscle-highlighter` behind our own adapter.** It has the most direct model for roles
 (colour per slug), explicit React 19 support and an accessibility effort. The maintenance risk (young, one
 maintainer) is **contained**: the app only ever imports our `MuscleFigure` (props: `primary: GymHubMuscle[]`,
 `secondary: GymHubMuscle[]`, `view`), and the whole library knowledge is one file mapping our 10 groups to its
 slugs. Replacing it with `react-body-highlighter` or an own SVG means rewriting that file only. The first PR is a
-**spike** that fails the choice if any of these is false: both views render for our 10 groups, bundle delta is
+**spike** that fails the choice if any of these is false: both views render for our 10 groups, the figure is **bundled** (no CDN, no runtime URL, 2.10), bundle delta is
 acceptable, the accessibility checks below pass. Fallback order: own SVG, then `react-body-highlighter`.
 
 **Mapping of our 10 groups to the figure** (slugs of `react-muscle-highlighter`; one place in the code):
@@ -516,7 +554,7 @@ background (`docs/UI/data-analysis-design-principles.md`). (5) The screen works 
 | PR | Repo | Content | Tests (first) |
 |---|---|---|---|
 | 6a | backend | `GET /exercises/{id}` as above through `catalog.get_exercise_detail`: muscles with roles, info codes, instructions for the locale with `en` fallback; 404 for a missing id; `pending` exercises visible to root only. | **Read-back** after an import: roles, primary row equals `muscle_id`, instructions per locale; fallback to `en`; legacy exercise returns one primary muscle and empty info; 404; non-root cannot read a `pending` exercise; old endpoints unchanged. |
-| 6b | frontend | **Spike + adapter**: `MuscleFigure` and `muscleFigureMap.ts` (one file knows the library); the four checks above. Merges only if the spike passes. | RTL: roles render with the right slugs for each of our 10 groups; text list and `aria-label` always present; figure `aria-hidden`; view toggle `aria-pressed`; no secondary rendered for a group that is primary. |
+| 6b | frontend | **Spike + adapter** (bundled dependency or own SVG, never a CDN): `MuscleFigure` and `muscleFigureMap.ts` (one file knows the library); the four checks above. Merges only if the spike passes. | RTL: roles render with the right slugs for each of our 10 groups; text list and `aria-label` always present; figure `aria-hidden`; view toggle `aria-pressed`; no secondary rendered for a group that is primary. |
 | 6c | frontend | `ExerciseDetail` inside `ExerciseModal`: info list, numbered instructions, figure, existing media block; enum labels in the i18n bundles (about 35 per language). | The four states (loading skeleton, success, empty for a legacy exercise, error with working retry; empty is distinguishable from error); media states unchanged; instructions fall back to English; a locale switch changes the labels. |
 
 - **Migration steps**: none (reads Phase 4 data). **Rollback**: frontend redeploy restores the old modal; the endpoint is additive.
@@ -548,6 +586,7 @@ background (`docs/UI/data-analysis-design-principles.md`). (5) The screen works 
 | 17 | **(O5)** Calendar import and write-back stay optional | 2.3 |
 | 18 | **Secondary muscles are in scope**: `exercise_muscles` (role primary/secondary) filled by the import; `exercises.muscle_id` stays the primary; analytics unchanged, weighted volume is a later option | 2.1, 2.8, 4a |
 | 19 | **Exercise detail screen**: muscles on a body figure, library info and instructions (translated in the per-locale file; short enums in the frontend i18n), existing media kept | Phase 6 |
+| 20 | **Local and offline library**: vendored, pinned snapshot with every needed field; no network at runtime, import or test; tests use the real snapshot; refresh by script plus schema test; body figure bundled, never from a CDN; only YouTube/Pexels and Google stay online | 2.10, 4a, 6b |
 
 ### Still open (need the owner)
 
