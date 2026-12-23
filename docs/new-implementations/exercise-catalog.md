@@ -1,8 +1,8 @@
 # Exercise catalog: global catalog, aliases, open library
 
-Status: **approved; 20 decisions taken, 2 small open items (section 4, O6-O7)**. Written 2026-12-23.
+Status: **approved; 22 decisions taken, no open items (section 4)**. Written 2026-12-23.
 
-Decisions 1-20 were taken by the owner on 2026-12-23 (section 4). Guiding principle: **as modular, simple and
+Decisions 1-22 were taken by the owner on 2026-12-23 (section 4). Guiding principle: **as modular, simple and
 scalable as possible**.
 
 This spec is self-contained and shippable **with today's code layout** (no Alembic, no feature slices).
@@ -261,7 +261,7 @@ later, optional feature (2.7).
   have instructions, about **92,700 words / 518,000 characters**, 129 words and 4.6 steps per exercise on average.
   That is roughly **130k input and 155k output tokens per language** (Spanish about 1.2x), a one-off batch of
   about 25 runs of 30 exercises, and a **0.6 MB JSON per language**. Names add only about 2,400 words. Reading
-  every translated word is about 6-7 hours, so the review policy (O7) is: the owner's exercises, the exercises
+  every translated word is about 6-7 hours, so the review policy (decision 22) is: the owner's exercises, the exercises
   with the most sets and a 5% random sample are reviewed (`reviewed: true`); the rest ships as machine text with
   `reviewed: false` in the file. No DB or API field tracks it.
 - **Short enums are not in the DB translations**: `level`, `equipment`, `mechanic`, `force` and `category` are
@@ -465,7 +465,7 @@ Calendar stays as an optional workout source and export; it stops creating catal
 
 - **Migration steps**: none beyond Phase 1; 4a is an explicit command run by the owner after a dump: `import --dry-run` -> review report -> `import --apply`.
 - **Rollback**: every created row has `source = 'free-exercise-db'`; the rollback command deletes those that have no sets and refuses otherwise (the RESTRICT from 3c also protects them); links to owner exercises are removable by `source_id = NULL`.
-- **Risks**: residual provenance of the upstream text (2.9); 33 exercises with a muscle outside our 10; machine translations need review (O7).
+- **Risks**: residual provenance of the upstream text (2.9); 33 exercises with a muscle outside our 10; machine translations need review (decision 22).
 
 ### Phase 5 - Admin panel review
 
@@ -559,7 +559,7 @@ background (`docs/UI/data-analysis-design-principles.md`). (5) The screen works 
 
 - **Migration steps**: none (reads Phase 4 data). **Rollback**: frontend redeploy restores the old modal; the endpoint is additive.
 - **Risks**: the figure library (contained by the adapter and the spike); machine-translated instructions
-  (O7); exercises from before the import show the empty state until mapped.
+  (decision 22); exercises from before the import show the empty state until mapped.
 
 ## 4. Decisions
 
@@ -587,15 +587,12 @@ background (`docs/UI/data-analysis-design-principles.md`). (5) The screen works 
 | 18 | **Secondary muscles are in scope**: `exercise_muscles` (role primary/secondary) filled by the import; `exercises.muscle_id` stays the primary; analytics unchanged, weighted volume is a later option | 2.1, 2.8, 4a |
 | 19 | **Exercise detail screen**: muscles on a body figure, library info and instructions (translated in the per-locale file; short enums in the frontend i18n), existing media kept | Phase 6 |
 | 20 | **Local and offline library**: vendored, pinned snapshot with every needed field; no network at runtime, import or test; tests use the real snapshot; refresh by script plus schema test; body figure bundled, never from a CDN; only YouTube/Pexels and Google stay online | 2.10, 4a, 6b |
+| 21 | **(O6)** Body figure: `react-muscle-highlighter` behind our `MuscleFigure` adapter, gated by the spike PR 6b; fallback own SVG, then `react-body-highlighter` | Phase 6 |
+| 22 | **(O7)** Instructions translations: review the owner's exercises, the most used ones and a 5% sample; ship the rest as `reviewed: false` machine text | 2.4 |
 
-### Still open (need the owner)
+### Still open
 
-- **O6. Body figure library.** Recommendation: `react-muscle-highlighter` behind our `MuscleFigure` adapter,
-  gated by the spike PR 6b (fallback own SVG, then `react-body-highlighter`). Confirm, or choose an own SVG up front
-  if you can provide or commission the artwork.
-- **O7. Review policy for machine-translated instructions.** About 92,700 words per language cannot be fully
-  read (6-7 hours). Recommendation: review the owner's exercises, the most used ones and a 5% sample; ship the
-  rest as `reviewed: false` machine text. Alternative: show instructions only in English until reviewed.
+None. Every item is decided; what remains is implementation, phase by phase.
 
 ## 5. Reconciliation with the refactor plan
 

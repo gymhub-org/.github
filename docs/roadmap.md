@@ -39,7 +39,7 @@ charge** after an application process, with Dokploy on top.
 | 5 | Dockerfile and CI/CD per repository | Pending | See [CI/CD and branching](#cicd-and-branching) |
 | 6 | Docs and ADR (monorepo vs organization) | Pending | |
 | 7 | Later: cross-repository end-to-end tests | Postponed | |
-| 8 | Exercise catalog: global catalog, aliases, open library, unit validation | Spec ready; 20 decisions taken, 2 open items | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
+| 8 | Exercise catalog: global catalog, aliases, open library, unit validation | Spec ready; 22 decisions taken, no open items | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
 
 Phase 2 was planned to finish in the monorepo before the split; it was decided on 2026-12-13 to split
 first and finish it per repository. Phase 3 shares the OAuth work with phase 2
@@ -88,7 +88,7 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-13 | Public launch on `gymhub.ivansevill.com` **without** Google OAuth verification: Production-unverified mode, 100-user cap and warning screen accepted. |
 | 2026-12-13 | Migration decisions (OAuth client, legacy data, naming, webhooks): see the migration spec. |
 | 2026-12-13 | Secret rotation and the private thesis backup are deferred; secrets will be set again in Dokploy. |
-| 2026-12-23 | Exercise catalog goals agreed (global catalog, Calendar history kept through aliases, open library as standard, per-unit set validation, admin panel review, i18n-ready names). Decisions 1-20 taken (English canonical names, names as DB translations, per-user language, no rewrite of old events, free-exercise-db data, custom entries for unmatched owner exercises, request flow kept, pending-mapping list, translation files, per-unit validation, RESTRICT cascades, secondary muscles, exercise detail screen with body figure, library fully local and offline); principle: modular, simple, scalable. Open items O6-O7 in the exercise catalog spec. |
+| 2026-12-23 | Exercise catalog goals agreed (global catalog, Calendar history kept through aliases, open library as standard, per-unit set validation, admin panel review, i18n-ready names). Decisions 1-22 taken (English canonical names, names as DB translations, per-user language, no rewrite of old events, free-exercise-db data, custom entries for unmatched owner exercises, request flow kept, pending-mapping list, translation files, per-unit validation, RESTRICT cascades, secondary muscles, exercise detail screen with body figure, library fully local and offline); principle: modular, simple, scalable. |
 
 ## Log
 
