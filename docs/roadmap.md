@@ -13,34 +13,30 @@ Last updated: 2026-12-23 (v1.2.0 released; exercise catalog phase 1 in progress)
   contract (neutral `health_*` names; database tables keep their Fitbit names for now).
 - Phase 2 (Fitbit → Google Health) is **done**. Test audit phases 1 and 2 are merged in the three
   repositories (`docs/test-audit.md` in each).
-- Phase 8 (exercise catalog and set model) is **in progress**: 1a and 1b merged in
-  `gymhub-backend` main (`14339d3`), nothing of it deployed yet. See [Next steps](#next-steps).
+- Phase 8 (exercise catalog and set model): **phase 1 (1a-1h) merged** in the three repositories on
+  2026-12-24 (backend `d37e39f`, ai `031dd9a`, frontend `eeb5fdf`), nothing of it deployed yet. See
+  [Next steps](#next-steps).
 - The monorepo `IvanSevill/GymHub` is frozen as history. Production runs on Dokploy; the public
   domain is `gymhub.ivansevill.com`.
 
 ## Next steps
 
-Handoff written on 2026-12-23. In this order:
+Handoff updated on 2026-12-24 (phase 1 of the catalog is merged, 1a-1h). In this order:
 
-1. **Phase 8, PR 1c** (`gymhub-ai`): MCP tools resolve exercises through `GET /exercises/resolve`
-   (ambiguity returns candidates, never a guess). In progress.
-2. **Phase 8, PRs 1d-1g** (`gymhub-backend`, sequential): set-model schema and legacy backfill (1d),
-   validation per tracking type (1e), analytics with sets/load/time/reps and without
-   `SETS_PER_EXERCISE` (1f), cardio as a shared service outside the `abdomen` muscle (1g). In progress.
-3. **Phase 8, PR 1h** (`gymhub-frontend` + `gymhub-ai`): set form by tracking type, MCP tools. Starts
-   after 1e is merged.
-4. **Pre-flight on production** (owner, read-only) before the 1d release: distribution of
+1. **Test the catalog and set-model migrations on PostgreSQL** (advisory lock, raw INSERTs of the
+   cardio migration). CI and local tests only run SQLite.
+2. **Pre-flight on production** (owner, read-only) before the phase 1 release: distribution of
    `exercise_sets.measurement`, non-numeric values, exercise and set counts, which muscle the `cardio`
    exercise has (`SELECT e.name, m.name FROM exercises e JOIN muscles m ON m.id = e.muscle_id WHERE
    lower(e.name) = 'cardio';`).
-5. **Release** of phase 1 together in the three repositories (owner decides the tag).
-6. Phases 2-6 of the catalog spec: map the owner's history, new Calendar notation (`40x10, 45x10`,
+3. **Release** of phase 1 together in the three repositories (owner decides the tag).
+4. Phases 2-6 of the catalog spec: map the owner's history, new Calendar notation (`40x10, 45x10`,
    `3x20s`), import free-exercise-db, admin panel review, exercise detail screen with the body figure.
-7. **GPS section** (research done on 2026-12-23): the code is complete and wired to Google
+5. **GPS section** (research done on 2026-12-23): the code is complete and wired to Google
    (`exportExerciseTcx`), but the captured routes are empty. Safe fixes first (show the map only when
    `has_gps`, read `exerciseMetadata.hasGps`, clear "no GPS" state), then test with a real GPS run;
    decide fix or remove after that.
-8. **Refactor pass** once the catalog, the set model and cardio are implemented, starting from
+6. **Refactor pass** once the catalog, the set model and cardio are implemented, starting from
    [`new-implementations/refactor-plan.md`](new-implementations/refactor-plan.md) re-audited against
    the code.
 
@@ -82,7 +78,7 @@ charge** after an application process, with Dokploy on top.
 | 5 | Dockerfile and CI/CD per repository | Pending | See [CI/CD and branching](#cicd-and-branching) |
 | 6 | Docs and ADR (monorepo vs organization) | Pending | |
 | 7 | Later: cross-repository end-to-end tests | Postponed | |
-| 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | In progress: 1a and 1b merged; 1c-1g being built (see [Next steps](#next-steps)) | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
+| 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | In progress: phase 1 (1a-1h) merged, not deployed; phases 2-6 pending (see [Next steps](#next-steps)) | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
 
 Phase 2 was planned to finish in the monorepo before the split; it was decided on 2026-12-13 to split
 first and finish it per repository. Phase 3 shares the OAuth work with phase 2
@@ -145,6 +141,7 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-23 | backend #25-#30, ai #15-#19, frontend #16-#19 | Fitbit removal, neutral health contract, root-only catalog writes, media retry window (14 days), test audit phases 1 and 2. Released as v1.2.0. |
 | 2026-12-23 | .github #10, #11 | Exercise catalog spec and set model redesign. |
 | 2026-12-23 | backend #31, #33 | Catalog phase 1a (`app/catalog/` package, names, resolvers, migration) and 1b (catalog API, `/exercises/resolve`, user locale). Not deployed. |
+| 2026-12-24 | backend #34-#38, ai #20-#21, frontend #20 | Catalog phase 1c-1h: MCP resolves names through the API; set model (one row per set, `tracking_type`, legacy backfill), validation per tracking type, analytics per unit without `SETS_PER_EXERCISE`, cardio as one service outside `abdomen`, `tracking_type` exposed in exercise responses; set form and card by tracking type; MCP tools on the set model. Not deployed. |
 
 ## Known issues
 
