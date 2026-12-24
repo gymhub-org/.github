@@ -4,13 +4,13 @@ Single entry point for anyone (person or agent session) picking up GymHub work.
 Read this first, then the detailed spec linked from each phase.
 Update the **Status** column and the **Log** at the end of every merged PR.
 
-Last updated: 2026-12-24 (v1.3.2 released with Turkish; calendar refactor and chat cards planned).
+Last updated: 2026-12-24 (v1.3.3 released: Analytics redesign and calendar fixes; chat cards in progress).
 
 ## Where we are
 
-- Production runs **v1.3.2** in `gymhub-backend` and `gymhub-frontend` and **v1.3.1** in `gymhub-ai`
-  (tagged and deployed on 2026-12-24), with `HEALTH_PROVIDER=google`. v1.3.2 only adds the
-  language registry and Turkish. v1.3.1 followed v1.3.0 the same day: it
+- Production runs **v1.3.3** in `gymhub-backend` and `gymhub-frontend` and **v1.3.1** in `gymhub-ai`
+  (tagged and deployed on 2026-12-24), with `HEALTH_PROVIDER=google`. v1.3.2 added the language
+  registry and Turkish; v1.3.3 the owner-driven Analytics redesign and two calendar fixes. v1.3.1 followed v1.3.0 the same day: it
   restored the exercise catalog after an incident (see the log) and brought performance work, the
   flatter restyle, localized API messages and the forearms, adductors and abductors muscle groups.
   The catalog has 723 exercises (708 library + 15 owner).
@@ -192,6 +192,8 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-24 | ai #30 | Localized errors (profile language, no provider details). |
 | 2026-12-24 | backend #85-#86, frontend #72-#73 | Dynamic language registry: backend `app/i18n/locales/<code>/` (`locale.json`, `messages.json`, optional `catalog.json`; public `GET /locales`), frontend `src/i18n/locales/<code>.ts` discovered with `import.meta.glob`; adding a language needs no code change. Turkish added as a test, machine translated; `İ`/`ı` case folding deferred by the owner. |
 | 2026-12-24 | v1.3.2 | Released and deployed in `gymhub-backend` and `gymhub-frontend` (backend `main` at `1ace5ef`, frontend at `221d436`); production `GET /locales` lists `tr`. Turkish texts are machine translated and not reviewed. |
+| 2026-12-24 | backend #87-#88, frontend #74-#76 | Planned workouts list only exercises the user has done (max 8 per muscle, description kept under 8000 chars); future and multi-workout days deletable from the day modal; anti-slop UI principles and per-screen audit (`docs/UI/` in the frontend); Analytics redesigned with the owner (one period, paired KPIs, searchable evolution picker, health cross) and `max-lifts?days=`. |
+| 2026-12-24 | v1.3.3 | Released and deployed in `gymhub-backend` (`35c4a40`) and `gymhub-frontend` (`550fae0`); production `/health` reports 1.3.3. Planned workouts created before it keep their old 145 stored sets until re-created or rewritten. |
 
 ## Known issues
 
