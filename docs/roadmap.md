@@ -4,12 +4,13 @@ Single entry point for anyone (person or agent session) picking up GymHub work.
 Read this first, then the detailed spec linked from each phase.
 Update the **Status** column and the **Log** at the end of every merged PR.
 
-Last updated: 2026-12-24 (v1.3.1 released; calendar refactor and chat cards planned).
+Last updated: 2026-12-24 (v1.3.2 released with Turkish; calendar refactor and chat cards planned).
 
 ## Where we are
 
-- Production runs **v1.3.1** in `gymhub-backend`, `gymhub-ai` and `gymhub-frontend` (tagged and
-  deployed on 2026-12-24), with `HEALTH_PROVIDER=google`. v1.3.1 followed v1.3.0 the same day: it
+- Production runs **v1.3.2** in `gymhub-backend` and `gymhub-frontend` and **v1.3.1** in `gymhub-ai`
+  (tagged and deployed on 2026-12-24), with `HEALTH_PROVIDER=google`. v1.3.2 only adds the
+  language registry and Turkish. v1.3.1 followed v1.3.0 the same day: it
   restored the exercise catalog after an incident (see the log) and brought performance work, the
   flatter restyle, localized API messages and the forearms, adductors and abductors muscle groups.
   The catalog has 723 exercises (708 library + 15 owner).
@@ -21,7 +22,7 @@ Last updated: 2026-12-24 (v1.3.1 released; calendar refactor and chat cards plan
 - The whole UI is in Spanish and English (per-user language; backend messages and exercise/muscle
   names come localized from the API; legal pages in both languages, English authoritative). Languages
   are a registry since backend #85 / frontend #72 (one folder or file per language), and a
-  machine-translated Turkish is merged (backend #86, frontend #73), not released yet.
+  machine-translated Turkish is released in v1.3.2 (backend #86, frontend #73).
 - Production data was normalized on 2026-12-24 after a verified `pg_dump`: the 2b owner mapping
   (60 renamed, 1 merge, 33 duplicated sets removed: 2353 -> 2320) and the library import (634
   created, 46 linked to existing exercises). Both were rehearsed first on a restored copy of that
@@ -54,7 +55,7 @@ Still open for the owner:
   is merged without a decision.
 - **Turkish case-folding** (`İ`/`ı` in search and matching) is deliberately deferred by the owner.
   The dynamic locale registry and a machine-translated Turkish are merged (backend #85-#86, frontend
-  #72-#73) but not released yet. Adding a language is one folder in the backend
+  #72-#73) and released in v1.3.2. Adding a language is one folder in the backend
   (`app/i18n/locales/<code>/`) and one file in the frontend (`src/i18n/locales/<code>.ts`).
 
 ## Handoff steps
@@ -189,7 +190,8 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-24 | backend #74-#84 | Forearms, adductors and abductors muscle groups; six performance PRs (indexes, query shape, parallel media providers, SQL catalog search, health sync throttle, threadpool handlers with 2 uvicorn workers); cleanup deletes only pending exercises, dry run by default; Spanish steps loaded by the library import; localized API messages (i18n audit); startup lock key fix. |
 | 2026-12-24 | frontend #60-#71 | Reformat confirmation, no cleanup on mount, localized names everywhere, react-query cache, lazy routes, Analytics per section, Calendar by month, smooth motion, release version in the sidebar, flatter restyle approved by the owner, i18n audit. |
 | 2026-12-24 | ai #30 | Localized errors (profile language, no provider details). |
-| 2026-12-24 | backend #85-#86, frontend #72-#73 | Dynamic language registry: backend `app/i18n/locales/<code>/` (`locale.json`, `messages.json`, optional `catalog.json`; public `GET /locales`), frontend `src/i18n/locales/<code>.ts` discovered with `import.meta.glob`; adding a language needs no code change. Turkish added as a test, machine translated; `İ`/`ı` case folding deferred by the owner. Merged, not released. |
+| 2026-12-24 | backend #85-#86, frontend #72-#73 | Dynamic language registry: backend `app/i18n/locales/<code>/` (`locale.json`, `messages.json`, optional `catalog.json`; public `GET /locales`), frontend `src/i18n/locales/<code>.ts` discovered with `import.meta.glob`; adding a language needs no code change. Turkish added as a test, machine translated; `İ`/`ı` case folding deferred by the owner. |
+| 2026-12-24 | v1.3.2 | Released and deployed in `gymhub-backend` and `gymhub-frontend` (backend `main` at `1ace5ef`, frontend at `221d436`); production `GET /locales` lists `tr`. Turkish texts are machine translated and not reviewed. |
 
 ## Known issues
 

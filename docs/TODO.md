@@ -54,6 +54,13 @@ GymHub now runs on a VPS with Dokploy, replacing Render, Vercel and Supabase:
   its options when the period changes.
 - [ ] **Searchable picker.** One reusable, accessible combobox with a search box (accent-insensitive),
   used by every chart that selects an exercise or a muscle.
+- [ ] **Activity distribution chart breaks on long periods** (`ActivityDistributionChart.tsx`, Health
+  section). With "Half year" it draws one stacked bar per day (~180 thin bars), and the y axis reads
+  101% because each intensity is rounded on its own and the four can sum above 100. Group the bars by
+  week for half year and by month for year/all, and round so each bar sums to exactly 100. Also check
+  the data: from about October the sedentary share disappears and the days look almost all light or
+  intense activity, which may mean the source stopped sending sedentary minutes (possibly since the
+  Google Health migration). Confirm with the stored rows before changing the chart.
 
 ## CI/CD (planned for the Christmas break)
 
