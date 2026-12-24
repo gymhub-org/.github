@@ -13,3 +13,4 @@ Cross-cutting specs. They were written in the monorepo, so file paths inside the
 - [`feature-ai-chatbot.md`](feature-ai-chatbot.md) — AI chatbot design (historical).
 - [`fix-security-hardening.md`](fix-security-hardening.md) — security hardening plan (historical).
 - [`exercise-catalog.md`](exercise-catalog.md) — global exercise catalog, aliases, open library import and set-value validation (proposal).
+- [`chat-generative-ui.md`](chat-generative-ui.md) — GymChat generative UI: cards, charts and an add-it-with-a-button weekly plan (proposal).
