@@ -50,8 +50,10 @@ Still open for the owner:
 - **Neck muscle group:** the library has 5 neck exercises and no GymHub group for them. Undecided.
 - **"Patada de gluteos"** (no sets) duplicates the library's "Glute Kickback". Kept as is, so nothing
   is merged without a decision.
-- **Turkish case-folding** is deliberately deferred. The dynamic locale registry and Turkish are in
-  progress (backend and frontend PRs, not merged yet).
+- **Turkish case-folding** (`İ`/`ı` in search and matching) is deliberately deferred by the owner.
+  The dynamic locale registry and a machine-translated Turkish are merged (backend #85-#86, frontend
+  #72-#73) but not released yet. Adding a language is one folder in the backend
+  (`app/i18n/locales/<code>/`) and one file in the frontend (`src/i18n/locales/<code>.ts`).
 
 ## Handoff steps
 
