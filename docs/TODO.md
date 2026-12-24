@@ -41,6 +41,21 @@ GymHub now runs on a VPS with Dokploy, replacing Render, Vercel and Supabase:
 - [ ] **Public launch on `gymhub.ivansevill.com`**: homepage and privacy policy on the domain (Google
   requires them for the OAuth consent screen), OAuth redirect URIs, CORS and the frontend API URL.
 
+## Security improvements (not urgent)
+
+- [ ] **Authenticate the AI server as a service when it calls the backend.** Calls go one way only:
+  browser → AI server → backend, and the AI server forwards the user's JWT
+  (`ai-server/backend_client.py`). The backend authenticates the user, not the caller, so any client
+  with a valid token can call the `/assistant/history` and `/assistant/memory` routes directly. The
+  impact is limited to the caller's own data: the user can write fake messages into their own chat
+  history, but cannot read or change other users' data, and cannot get around the chat rate limit,
+  because Gemini is only reachable through the AI server. Options:
+  - a shared service secret (for example an `X-Service-Token` header, stored as a Dokploy project
+    variable) required on the `/assistant/*` routes the AI server writes to;
+  - or exposing those routes only on the internal Docker network.
+
+  Setting the AI server URL in the backend would not help: the backend never calls the AI server.
+
 ## CI/CD (planned for the Christmas break)
 
 - [ ] **Pin every dependency.** The backend, the AI server and `gymhub-mcp` are done. Still to do,
@@ -80,5 +95,11 @@ GymHub now runs on a VPS with Dokploy, replacing Render, Vercel and Supabase:
   - receipt-driven review;
   - Engram persistent memory;
   - skills.
+- [ ] **Extra: shared environment variables at the Dokploy project level.** Any variable used by more
+  than one service (`FRONTEND_URL`, `BACKEND_URL`, `AI_URL`, `GOOGLE_CLIENT_ID`, `SECRET_KEY`) is
+  defined once on the project and referenced with `${{project.NAME}}`. Proposal in `gymhub-tfg`:
+  `propuestas/2026-12-14-variables-entorno-proyecto.md`.
+- [ ] **Extra: service-to-service authentication** between the AI server and the backend (see
+  "Security improvements").
 - [ ] **Adapting to an external platform change:** the migration from the Fitbit Web API to the
   Google Health API.
