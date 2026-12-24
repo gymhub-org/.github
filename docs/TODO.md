@@ -41,6 +41,20 @@ GymHub now runs on a VPS with Dokploy, replacing Render, Vercel and Supabase:
 - [ ] **Public launch on `gymhub.ivansevill.com`**: homepage and privacy policy on the domain (Google
   requires them for the OAuth consent screen), OAuth redirect URIs, CORS and the frontend API URL.
 
+## Analytics screen
+
+- [ ] **Audit every chart of the Analytics screen** (the first screen after login). The owner says what
+  the charts show does not make sense: per chart, record the endpoint, what it renders and what is
+  wrong (untranslated or canonical names, items without data, mixed units), then fix it.
+- [ ] **Pickers list only what has sessions in the selected period.** Today the weight-progress exercise
+  dropdown comes from `GET /analytics/max-lifts`, which looks at the whole history and ignores the
+  period, so it offers exercises with no sessions in the chosen range and their chart is empty.
+  Backend: `max-lifts` (and any endpoint feeding a picker) accepts `days` and returns only items with
+  sets in that range, with localized muscle names. Frontend: each chart passes its period and reloads
+  its options when the period changes.
+- [ ] **Searchable picker.** One reusable, accessible combobox with a search box (accent-insensitive),
+  used by every chart that selects an exercise or a muscle.
+
 ## CI/CD (planned for the Christmas break)
 
 - [ ] **Pin every dependency.** The backend, the AI server and `gymhub-mcp` are done. Still to do,

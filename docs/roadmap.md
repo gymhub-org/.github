@@ -19,7 +19,9 @@ Last updated: 2026-12-24 (v1.3.1 released; calendar refactor and chat cards plan
   screen with the body figure, admin panel review (manual catalog CRUD removed; the old endpoints
   answer with a `Deprecation` header).
 - The whole UI is in Spanish and English (per-user language; backend messages and exercise/muscle
-  names come localized from the API; legal pages in both languages, English authoritative).
+  names come localized from the API; legal pages in both languages, English authoritative). Languages
+  are a registry since backend #85 / frontend #72 (one folder or file per language), and a
+  machine-translated Turkish is merged (backend #86, frontend #73), not released yet.
 - Production data was normalized on 2026-12-24 after a verified `pg_dump`: the 2b owner mapping
   (60 renamed, 1 merge, 33 duplicated sets removed: 2353 -> 2320) and the library import (634
   created, 46 linked to existing exercises). Both were rehearsed first on a restored copy of that
@@ -187,6 +189,7 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-24 | backend #74-#84 | Forearms, adductors and abductors muscle groups; six performance PRs (indexes, query shape, parallel media providers, SQL catalog search, health sync throttle, threadpool handlers with 2 uvicorn workers); cleanup deletes only pending exercises, dry run by default; Spanish steps loaded by the library import; localized API messages (i18n audit); startup lock key fix. |
 | 2026-12-24 | frontend #60-#71 | Reformat confirmation, no cleanup on mount, localized names everywhere, react-query cache, lazy routes, Analytics per section, Calendar by month, smooth motion, release version in the sidebar, flatter restyle approved by the owner, i18n audit. |
 | 2026-12-24 | ai #30 | Localized errors (profile language, no provider details). |
+| 2026-12-24 | backend #85-#86, frontend #72-#73 | Dynamic language registry: backend `app/i18n/locales/<code>/` (`locale.json`, `messages.json`, optional `catalog.json`; public `GET /locales`), frontend `src/i18n/locales/<code>.ts` discovered with `import.meta.glob`; adding a language needs no code change. Turkish added as a test, machine translated; `İ`/`ı` case folding deferred by the owner. Merged, not released. |
 
 ## Known issues
 
