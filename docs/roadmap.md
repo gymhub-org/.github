@@ -4,12 +4,15 @@ Single entry point for anyone (person or agent session) picking up GymHub work.
 Read this first, then the detailed spec linked from each phase.
 Update the **Status** column and the **Log** at the end of every merged PR.
 
-Last updated: 2026-12-23 (v1.2.0 released; exercise catalog phase 1 in progress).
+Last updated: 2026-12-24 (v1.3.1 released; calendar refactor and chat cards planned).
 
 ## Where we are
 
-- Production runs **v1.3.0** in `gymhub-backend`, `gymhub-ai` and `gymhub-frontend` (tagged and
-  deployed on 2026-12-24), with `HEALTH_PROVIDER=google`.
+- Production runs **v1.3.1** in `gymhub-backend`, `gymhub-ai` and `gymhub-frontend` (tagged and
+  deployed on 2026-12-24), with `HEALTH_PROVIDER=google`. v1.3.1 followed v1.3.0 the same day: it
+  restored the exercise catalog after an incident (see the log) and brought performance work, the
+  flatter restyle, localized API messages and the forearms, adductors and abductors muscle groups.
+  The catalog has 723 exercises (708 library + 15 owner).
 - Phase 8 (exercise catalog and set model) is **done and deployed**: global catalog with English
   canonical names and Spanish translations, aliases, the vendored free-exercise-db library (713
   entries, pinned to commit `a304abf2`), set model by tracking type, catalog search, exercise detail
@@ -31,9 +34,28 @@ Last updated: 2026-12-23 (v1.2.0 released; exercise catalog phase 1 in progress)
 - The monorepo `IvanSevill/GymHub` is frozen as history. Production runs on Dokploy; the public
   domain is `gymhub.ivansevill.com`.
 
-## Next steps
+## Next
 
-Handoff updated on 2026-12-24 after the v1.3.0 release. In this order:
+Plans written and waiting for the owner:
+
+- **Calendar refactor** ([`new-implementations/calendar-refactor.md`](new-implementations/calendar-refactor.md)):
+  audit and 14 small PRs, must-fix bugs first (strength sessions shown as cardio, silent time errors,
+  edit draft padded with the muscle catalog, sync toasts, weekly titles in English). Awaiting the owner's
+  go; proposed release **v1.4.0**; removing `GET /workouts/test-parse` needs the owner's OK.
+- **Chat generative UI** ([`new-implementations/chat-generative-ui.md`](new-implementations/chat-generative-ui.md)):
+  cards, charts and an add-to-plan weekly plan in GymChat. Its five open questions are for the owner.
+
+Still open for the owner:
+
+- **Neck muscle group:** the library has 5 neck exercises and no GymHub group for them. Undecided.
+- **"Patada de gluteos"** (no sets) duplicates the library's "Glute Kickback". Kept as is, so nothing
+  is merged without a decision.
+- **Turkish case-folding** is deliberately deferred. The dynamic locale registry and Turkish are in
+  progress (backend and frontend PRs, not merged yet).
+
+## Handoff steps
+
+Handoff updated on 2026-12-24 after the v1.3.0 release (the v1.3.1 items are in the log). In this order:
 
 1. **Owner review of the Calendar rewrite** (`scripts/rewrite_calendar_events.py`: backup, dry run,
    review, batched apply). The first sync after the rewrite drops the 0 kg placeholder sets.
@@ -44,8 +66,9 @@ Handoff updated on 2026-12-24 after the v1.3.0 release. In this order:
    `backend_client` core, generated tool wrappers, type checker in CI; frontend remaining
    accessibility and contrast items of the UX review.
 4. **GPS**: test with a real GPS run, then decide fix or remove.
-5. Product decisions pending: confirmation on the admin "reformat calendar" action; GymHub muscle
-   groups for forearms, adductors, abductors and neck (library muscles with no group today).
+5. Product decisions pending: GymHub muscle group for the neck (library muscle with no group today).
+   Done in v1.3.1: the confirmation on the admin "reformat calendar" action and the forearms,
+   adductors and abductors groups.
 
 Smaller pending items: remove `FITBIT_*` variables from Dokploy and from the `.env.example` files;
 rename the Fitbit database tables and columns with a real migration; atomic chat rate-limit count in
@@ -85,7 +108,9 @@ charge** after an application process, with Dokploy on top.
 | 5 | Dockerfile and CI/CD per repository | Pending | See [CI/CD and branching](#cicd-and-branching) |
 | 6 | Docs and ADR (monorepo vs organization) | Pending | |
 | 7 | Later: cross-repository end-to-end tests | Postponed | |
-| 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | Done (v1.3.0 on 2026-12-24); Calendar rewrite pending owner review | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
+| 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | Done (v1.3.0 and v1.3.1 on 2026-12-24); Calendar rewrite pending owner review | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
+| 9 | Calendar refactor: must-fix bugs, domain extraction, redesign (14 PRs) | Proposed, awaiting the owner's go (v1.4.0) | [`new-implementations/calendar-refactor.md`](new-implementations/calendar-refactor.md) |
+| 10 | Chat generative UI: cards, charts, weekly plan with an add button | Proposed, open questions for the owner | [`new-implementations/chat-generative-ui.md`](new-implementations/chat-generative-ui.md) |
 
 Phase 2 was planned to finish in the monorepo before the split; it was decided on 2026-12-13 to split
 first and finish it per repository. Phase 3 shares the OAuth work with phase 2
@@ -138,6 +163,7 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-23 | Set model redesign (decisions 23-26): `reps` is a count, not a unit; one `exercise_sets` row per set with `set_number`, `reps`, `weight_kg`, `duration_s`, `distance_m`; sets per muscle is the common volume metric, load/time/reps per exercise type, seconds never added to kg; legacy rows keep the old formula; cardio becomes its own category outside muscle balance. Supersedes per-unit validation (decision 11). |
 | 2026-12-23 | v1.2.0 tagged for the three services together, although the contract rename is breaking: all consumers are in-house and released at once. |
 | 2026-12-24 | No backward compatibility: old data is normalized to the standard. Refactor before deploy. v1.3.0 (minor: significant refactor) for the three services; production data normalized (2b + library), Calendar rewrite left for owner review. |
+| 2026-12-24 | v1.3.1 decisions: the catalog cleanup only deletes **pending** exercises with no sets, and is a **dry run by default** (`POST /exercises/cleanup-unused?dry_run=true`; deleting needs `dry_run=false`), so library, legacy, custom and approved exercises are never removed for having no sets. The backend runs **2 uvicorn workers**, with the whole startup sequence under a PostgreSQL advisory lock so they never migrate at once (its key differs from the catalog migration lock). Forearms, adductors and abductors become GymHub muscle groups; the neck stays undecided. |
 
 ## Log
 
@@ -155,6 +181,10 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-24 | backend #55-#61, #64-#73; frontend #30-#36, #38-#47; ai #23-#29 | Refactor passes 1 and 2: use cases out of the routers (`calendar_import`, `health_sync`, `workouts`, `analytics`, `exercise_media`, `exercise_admin`), `HealthData`, one clock and settings module, narrowed excepts, typed responses; frontend hooks and split components, shared `ConfirmButton`/`CollapsibleSection`/`ErrorState`; AI split of `read_tools` and `chat.py`, settings per process. |
 | 2026-12-24 | frontend #48-#59 | Pre-release UX/UI and i18n reviews: shared accessible `Modal` and one z-index scale, Health and analytics loading/error states, keyboard-reachable cards, chat delete confirmation, icon-button labels, one name-casing rule; remaining es strings, locale refetch, `Accept-Language` in chat, locale number/date formats, `<html lang>`. |
 | 2026-12-24 | v1.3.0 | Released and deployed; production `pg_dump` verified by restore; 2b mapping and library import applied in production. |
+| 2026-12-24 | v1.3.1 | **Incident:** at 10:44 UTC the admin Standardize page called `POST /exercises/cleanup-unused` on mount and deleted 637 catalog exercises without sets. Catalog restored to 723 exercises (708 library + 15 owner), Spanish steps 706/706, 0 orphan sets, idempotent re-runs. Backups taken after the delete and right before the deploy. Rehearsing a 2-worker start on a production copy caught a deadlock (the startup advisory lock used the same key as the catalog migration lock; fixed in backend #84). Released and deployed in the three repositories (backend `main` at `9eeacf1`). |
+| 2026-12-24 | backend #74-#84 | Forearms, adductors and abductors muscle groups; six performance PRs (indexes, query shape, parallel media providers, SQL catalog search, health sync throttle, threadpool handlers with 2 uvicorn workers); cleanup deletes only pending exercises, dry run by default; Spanish steps loaded by the library import; localized API messages (i18n audit); startup lock key fix. |
+| 2026-12-24 | frontend #60-#71 | Reformat confirmation, no cleanup on mount, localized names everywhere, react-query cache, lazy routes, Analytics per section, Calendar by month, smooth motion, release version in the sidebar, flatter restyle approved by the owner, i18n audit. |
+| 2026-12-24 | ai #30 | Localized errors (profile language, no provider details). |
 
 ## Known issues
 
