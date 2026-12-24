@@ -13,29 +13,33 @@ Last updated: 2026-12-23 (v1.2.0 released; exercise catalog phase 1 in progress)
   contract (neutral `health_*` names; database tables keep their Fitbit names for now).
 - Phase 2 (Fitbit → Google Health) is **done**. Test audit phases 1 and 2 are merged in the three
   repositories (`docs/test-audit.md` in each).
-- Phase 8 (exercise catalog and set model): **phase 1 (1a-1h) merged** in the three repositories on
-  2026-12-24 (backend `d37e39f`, ai `031dd9a`, frontend `eeb5fdf`), nothing of it deployed yet. See
+- Phase 8 (exercise catalog and set model): phase 1 (1a-1h), phase 2 (2a, 2b tool, 2c), phase 3
+  (3a-3c), 6a and 6b merged on 2026-12-24; nothing of it deployed yet. The phase 1 migrations were
+  rehearsed on PostgreSQL 18, and the 2b mapping on a restored copy of production. See
   [Next steps](#next-steps).
+- **Owner decision (2026-12-24): no backward compatibility.** The old data is normalized to the
+  standard (English names, merged duplicates, set model) and the past Google Calendar events are
+  rewritten to the standard notation, with extreme care (backup, dry run with verification, owner
+  review, batched apply, restore). The legacy-compat code is removed afterwards.
 - The monorepo `IvanSevill/GymHub` is frozen as history. Production runs on Dokploy; the public
   domain is `gymhub.ivansevill.com`.
 
 ## Next steps
 
-Handoff updated on 2026-12-24 (phase 1 of the catalog is merged, 1a-1h). In this order:
+Handoff updated on 2026-12-24 (PostgreSQL rehearsal and production pre-flight done). In this order:
 
-1. **Test the catalog and set-model migrations on PostgreSQL** (advisory lock, raw INSERTs of the
-   cardio migration). CI and local tests only run SQLite.
-2. **Pre-flight on production** (owner, read-only) before the phase 1 release: distribution of
-   `exercise_sets.measurement`, non-numeric values, exercise and set counts, which muscle the `cardio`
-   exercise has (`SELECT e.name, m.name FROM exercises e JOIN muscles m ON m.id = e.muscle_id WHERE
-   lower(e.name) = 'cardio';`).
-3. **Release** of phase 1 together in the three repositories (owner decides the tag).
-4. Phases 2-6 of the catalog spec: map the owner's history, new Calendar notation (`40x10, 45x10`,
-   `3x20s`), import free-exercise-db, admin panel review, exercise detail screen with the body figure.
-5. **GPS section** (research done on 2026-12-23): the code is complete and wired to Google
-   (`exportExerciseTcx`), but the captured routes are empty. Safe fixes first (show the map only when
-   `has_gps`, read `exerciseMetadata.hasGps`, clear "no GPS" state), then test with a real GPS run;
-   decide fix or remove after that.
+1. **In progress:** 4a (import the vendored free-exercise-db snapshot, commit `a304abf2`, raw
+   SHA-256 `92bc8e1d…`), 6c (exercise detail screen with the body figure), frontend create-calendar
+   in Settings and the i18n base.
+2. Then 4b (translations), 4c (catalog search), phase 5 (admin panel review).
+3. **Release** (owner decides the tag), then in production, each step approved by the owner: run
+   `scripts/map_owner_history.py` after a `pg_dump` (dry run first), then the Calendar rewrite
+   (`scripts/rewrite_calendar_events.py`: backup, dry run, review, batched apply). The first sync
+   after the rewrite drops the 0 kg placeholder sets, which cannot be printed.
+4. **Remove the legacy-compat code** (old Calendar formats, legacy write-back, later the
+   `value`/`measurement` columns) once the rewrite is applied.
+5. **GPS**: the safe frontend fix is merged (map only with `has_gps`, clear empty state). Still to do:
+   test with a real GPS run, then decide fix or remove.
 6. **Refactor pass** once the catalog, the set model and cardio are implemented, starting from
    [`new-implementations/refactor-plan.md`](new-implementations/refactor-plan.md) re-audited against
    the code.
@@ -78,7 +82,7 @@ charge** after an application process, with Dokploy on top.
 | 5 | Dockerfile and CI/CD per repository | Pending | See [CI/CD and branching](#cicd-and-branching) |
 | 6 | Docs and ADR (monorepo vs organization) | Pending | |
 | 7 | Later: cross-repository end-to-end tests | Postponed | |
-| 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | In progress: phase 1 (1a-1h) merged, not deployed; phases 2-6 pending (see [Next steps](#next-steps)) | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
+| 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | In progress: phases 1-3, 6a and 6b merged, not deployed; 4a, 6c in progress; 4b, 4c, 5 pending (see [Next steps](#next-steps)) | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
 
 Phase 2 was planned to finish in the monorepo before the split; it was decided on 2026-12-13 to split
 first and finish it per repository. Phase 3 shares the OAuth work with phase 2
@@ -142,6 +146,7 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-23 | .github #10, #11 | Exercise catalog spec and set model redesign. |
 | 2026-12-23 | backend #31, #33 | Catalog phase 1a (`app/catalog/` package, names, resolvers, migration) and 1b (catalog API, `/exercises/resolve`, user locale). Not deployed. |
 | 2026-12-24 | backend #34-#38, ai #20-#21, frontend #20 | Catalog phase 1c-1h: MCP resolves names through the API; set model (one row per set, `tracking_type`, legacy backfill), validation per tracking type, analytics per unit without `SETS_PER_EXERCISE`, cardio as one service outside `abdomen`, `tracking_type` exposed in exercise responses; set form and card by tracking type; MCP tools on the set model. Not deployed. |
+| 2026-12-24 | backend #39-#47, frontend #21-#23 | Catalog 2a (Calendar names through the catalog, any language), 2c (set notation `40x10, 45x10`, `3x20s`, cardio distance), standardize as `catalog.merge`, 2b owner mapping tool (rehearsed on a production copy: 2353 -> 2320 sets, the 33 removed are duplicated curl logs), Calendar rewrite tool, 3a (sync creates pending exercises only), 3c (`ON DELETE RESTRICT`, rehearsed on PostgreSQL 18), 6a (exercise detail endpoint); frontend GPS map only with a route, 6b `MuscleFigure`, 3b (Calendar optional, language selector, pending list). Not deployed. |
 
 ## Known issues
 
