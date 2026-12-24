@@ -8,46 +8,49 @@ Last updated: 2026-12-23 (v1.2.0 released; exercise catalog phase 1 in progress)
 
 ## Where we are
 
-- Production runs **v1.2.0** in `gymhub-backend`, `gymhub-ai` and `gymhub-frontend` (tagged and
-  deployed on 2026-12-23), with `HEALTH_PROVIDER=google`. Fitbit is fully removed, including the API
-  contract (neutral `health_*` names; database tables keep their Fitbit names for now).
-- Phase 2 (Fitbit → Google Health) is **done**. Test audit phases 1 and 2 are merged in the three
-  repositories (`docs/test-audit.md` in each).
-- Phase 8 (exercise catalog and set model): phase 1 (1a-1h), phase 2 (2a, 2b tool, 2c), phase 3
-  (3a-3c), 6a and 6b merged on 2026-12-24; nothing of it deployed yet. The phase 1 migrations were
-  rehearsed on PostgreSQL 18, and the 2b mapping on a restored copy of production. See
-  [Next steps](#next-steps).
+- Production runs **v1.3.0** in `gymhub-backend`, `gymhub-ai` and `gymhub-frontend` (tagged and
+  deployed on 2026-12-24), with `HEALTH_PROVIDER=google`.
+- Phase 8 (exercise catalog and set model) is **done and deployed**: global catalog with English
+  canonical names and Spanish translations, aliases, the vendored free-exercise-db library (713
+  entries, pinned to commit `a304abf2`), set model by tracking type, catalog search, exercise detail
+  screen with the body figure, admin panel review (manual catalog CRUD removed; the old endpoints
+  answer with a `Deprecation` header).
+- The whole UI is in Spanish and English (per-user language; backend messages and exercise/muscle
+  names come localized from the API; legal pages in both languages, English authoritative).
+- Production data was normalized on 2026-12-24 after a verified `pg_dump`: the 2b owner mapping
+  (60 renamed, 1 merge, 33 duplicated sets removed: 2353 -> 2320) and the library import (634
+  created, 46 linked to existing exercises). Both were rehearsed first on a restored copy of that
+  same dump with identical results, and a re-run changes nothing. **The Google Calendar events were
+  not rewritten**: that waits for the owner's review.
+- Two refactor passes are merged in the three repositories (audit and result in
+  `docs/refactor-audit-2026-12-24.md` of each).
 - **Owner decision (2026-12-24): no backward compatibility.** The old data is normalized to the
-  standard (English names, merged duplicates, set model) and the past Google Calendar events are
-  rewritten to the standard notation, with extreme care (backup, dry run with verification, owner
-  review, batched apply, restore). The legacy-compat code is removed afterwards.
+  standard; the past Google Calendar events are rewritten to the standard notation only with extreme
+  care (backup, dry run with verification, owner review, batched apply, restore). The legacy-compat
+  code is removed afterwards.
 - The monorepo `IvanSevill/GymHub` is frozen as history. Production runs on Dokploy; the public
   domain is `gymhub.ivansevill.com`.
 
 ## Next steps
 
-Handoff updated on 2026-12-24 (PostgreSQL rehearsal and production pre-flight done). In this order:
+Handoff updated on 2026-12-24 after the v1.3.0 release. In this order:
 
-1. **In progress:** 4a (import the vendored free-exercise-db snapshot, commit `a304abf2`, raw
-   SHA-256 `92bc8e1d…`), 6c (exercise detail screen with the body figure), frontend create-calendar
-   in Settings and the i18n base.
-2. Then 4b (translations), 4c (catalog search), phase 5 (admin panel review).
-3. **Release** (owner decides the tag), then in production, each step approved by the owner: run
-   `scripts/map_owner_history.py` after a `pg_dump` (dry run first), then the Calendar rewrite
-   (`scripts/rewrite_calendar_events.py`: backup, dry run, review, batched apply). The first sync
-   after the rewrite drops the 0 kg placeholder sets, which cannot be printed.
-4. **Remove the legacy-compat code** (old Calendar formats, legacy write-back, later the
+1. **Owner review of the Calendar rewrite** (`scripts/rewrite_calendar_events.py`: backup, dry run,
+   review, batched apply). The first sync after the rewrite drops the 0 kg placeholder sets.
+2. **Remove the legacy-compat code** (old Calendar formats, legacy write-back, later the
    `value`/`measurement` columns) once the rewrite is applied.
-5. **GPS**: the safe frontend fix is merged (map only with `has_gps`, clear empty state). Still to do:
-   test with a real GPS run, then decide fix or remove.
-6. **Refactor pass** once the catalog, the set model and cardio are implemented, starting from
-   [`new-implementations/refactor-plan.md`](new-implementations/refactor-plan.md) re-audited against
-   the code.
+3. Refactor leftovers that were judged too risky for one night (see each repository's audit):
+   backend legacy parser and write-back cleanup, Alembic, `models.py` split; AI shared
+   `backend_client` core, generated tool wrappers, type checker in CI; frontend remaining
+   accessibility and contrast items of the UX review.
+4. **GPS**: test with a real GPS run, then decide fix or remove.
+5. Product decisions pending: confirmation on the admin "reformat calendar" action; GymHub muscle
+   groups for forearms, adductors, abductors and neck (library muscles with no group today).
 
 Smaller pending items: remove `FITBIT_*` variables from Dokploy and from the `.env.example` files;
 rename the Fitbit database tables and columns with a real migration; atomic chat rate-limit count in
 the backend; product decision on workouts with an empty title or no sets; test phase 3 (pair-wise
-Calendar sync, remaining 4-state components, E2E smoke).
+Calendar sync, E2E smoke); remove the debug `GET /workouts/test-parse` route (needs the owner's OK).
 
 ### Local development stack
 
@@ -82,7 +85,7 @@ charge** after an application process, with Dokploy on top.
 | 5 | Dockerfile and CI/CD per repository | Pending | See [CI/CD and branching](#cicd-and-branching) |
 | 6 | Docs and ADR (monorepo vs organization) | Pending | |
 | 7 | Later: cross-repository end-to-end tests | Postponed | |
-| 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | In progress: phases 1-3, 6a and 6b merged, not deployed; 4a, 6c in progress; 4b, 4c, 5 pending (see [Next steps](#next-steps)) | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
+| 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | Done (v1.3.0 on 2026-12-24); Calendar rewrite pending owner review | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
 
 Phase 2 was planned to finish in the monorepo before the split; it was decided on 2026-12-13 to split
 first and finish it per repository. Phase 3 shares the OAuth work with phase 2
@@ -134,6 +137,7 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-23 | Exercise catalog goals agreed (global catalog, Calendar history kept through aliases, open library as standard, tracking-type set model, admin panel review, i18n-ready names). Decisions 1-22 taken (English canonical names, names as DB translations, per-user language, no rewrite of old events, free-exercise-db data, custom entries for unmatched owner exercises, request flow kept, pending-mapping list, translation files, per-unit validation, RESTRICT cascades, secondary muscles, exercise detail screen with body figure, library fully local and offline); principle: modular, simple, scalable. |
 | 2026-12-23 | Set model redesign (decisions 23-26): `reps` is a count, not a unit; one `exercise_sets` row per set with `set_number`, `reps`, `weight_kg`, `duration_s`, `distance_m`; sets per muscle is the common volume metric, load/time/reps per exercise type, seconds never added to kg; legacy rows keep the old formula; cardio becomes its own category outside muscle balance. Supersedes per-unit validation (decision 11). |
 | 2026-12-23 | v1.2.0 tagged for the three services together, although the contract rename is breaking: all consumers are in-house and released at once. |
+| 2026-12-24 | No backward compatibility: old data is normalized to the standard. Refactor before deploy. v1.3.0 (minor: significant refactor) for the three services; production data normalized (2b + library), Calendar rewrite left for owner review. |
 
 ## Log
 
@@ -147,6 +151,10 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-23 | backend #31, #33 | Catalog phase 1a (`app/catalog/` package, names, resolvers, migration) and 1b (catalog API, `/exercises/resolve`, user locale). Not deployed. |
 | 2026-12-24 | backend #34-#38, ai #20-#21, frontend #20 | Catalog phase 1c-1h: MCP resolves names through the API; set model (one row per set, `tracking_type`, legacy backfill), validation per tracking type, analytics per unit without `SETS_PER_EXERCISE`, cardio as one service outside `abdomen`, `tracking_type` exposed in exercise responses; set form and card by tracking type; MCP tools on the set model. Not deployed. |
 | 2026-12-24 | backend #39-#47, frontend #21-#23 | Catalog 2a (Calendar names through the catalog, any language), 2c (set notation `40x10, 45x10`, `3x20s`, cardio distance), standardize as `catalog.merge`, 2b owner mapping tool (rehearsed on a production copy: 2353 -> 2320 sets, the 33 removed are duplicated curl logs), Calendar rewrite tool, 3a (sync creates pending exercises only), 3c (`ON DELETE RESTRICT`, rehearsed on PostgreSQL 18), 6a (exercise detail endpoint); frontend GPS map only with a route, 6b `MuscleFigure`, 3b (Calendar optional, language selector, pending list). Not deployed. |
+| 2026-12-24 | backend #48-#63, frontend #24-#37, ai #22 | Catalog 4a-4c (library import, Spanish translations, search), phase 5 (admin review, deprecations), 6c (exercise detail screen), create calendar in Settings, full i18n (all pages, legal pages, localized backend messages and names), MCP catalog tools and chat in the profile language. |
+| 2026-12-24 | backend #55-#61, #64-#73; frontend #30-#36, #38-#47; ai #23-#29 | Refactor passes 1 and 2: use cases out of the routers (`calendar_import`, `health_sync`, `workouts`, `analytics`, `exercise_media`, `exercise_admin`), `HealthData`, one clock and settings module, narrowed excepts, typed responses; frontend hooks and split components, shared `ConfirmButton`/`CollapsibleSection`/`ErrorState`; AI split of `read_tools` and `chat.py`, settings per process. |
+| 2026-12-24 | frontend #48-#59 | Pre-release UX/UI and i18n reviews: shared accessible `Modal` and one z-index scale, Health and analytics loading/error states, keyboard-reachable cards, chat delete confirmation, icon-button labels, one name-casing rule; remaining es strings, locale refetch, `Accept-Language` in chat, locale number/date formats, `<html lang>`. |
+| 2026-12-24 | v1.3.0 | Released and deployed; production `pg_dump` verified by restore; 2b mapping and library import applied in production. |
 
 ## Known issues
 
