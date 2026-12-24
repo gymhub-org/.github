@@ -1,6 +1,6 @@
 # GymChat generative UI: cards, charts and a weekly plan the user adds with a button
 
-Status: **proposal; waiting for the owner (open questions in section 10)**. Written 2026-12-24.
+Status: **proposal; owner decisions recorded in section 10**. Written 2026-12-24.
 
 Goal: a visually nicer chat, charts inside the chat, and weekly plans shown as a card the user adds with a
 button, with **no textual confirmation** ("yes, create it") and **no write made by the model**. Guiding
@@ -423,22 +423,21 @@ Order constraints: 2a before 2b before the first card reaches production; 2c bef
 switch off (5.3) removes the feature at runtime; each phase's frontend redeploy restores the previous UI; the
 backend changes are additive (a nullable column, a new table, a new endpoint).
 
-## 10. Open questions for the owner (at most 5)
+## 10. Decisions of the owner (2026-12-24)
 
-1. **Is a "plan" just a set of future workouts, or do you want a plan entity** (name, weeks, progress, "week 2
-   of 4")? This spec assumes workouts only (planned sets, `is_completed = false`), because that is what the
-   Calendar and the app understand today; an entity would add a table and a screen.
-2. **What should the button say and do for users without Google Calendar?** The spec says **Add to my plan** and
-   creates the workouts in GymHub, syncing to Calendar only if connected. "Add to calendar" would be wrong for
-   those users; do you want them to be able to add plans at all?
-3. **Edit before adding: chat or inline?** v1 proposes that **Edit** asks the model for a new card ("Change
-   Tuesday to legs"). Inline editing (remove an exercise, change a weight, move a day) is better but about a
-   third more frontend work.
-4. **Do quick replies and the Retry button count against the chat limit?** Today every message does. Counting
-   them is simplest and fair; not counting them needs a way to tell them apart on the server.
-5. **How long should cards live in the history?** The history keeps the last 10 messages, so cards disappear with
-   them (and a cleared chat removes them). Is that enough, or should plans the user has not added yet be kept
-   longer than the chat?
+All five open questions are answered. They are decisions now, not open points.
+
+1. **A plan is only a set of future workouts** (planned sets, `is_completed = false`); there is **no plan entity**
+   in v1. The chat plans the whole week from the user's history and habits, with concrete exercises.
+2. **No Google Calendar needed.** The button creates the workouts in GymHub even without Calendar
+   (`calendar.connected: false`). The user must be able to **sync them to Calendar later**. Planned workouts
+   proposed by the chat must be shown in the GymHub calendar with a **visible distinctive mark**
+   (new requirement: needs a follow-up in 4a/4c to check how planned workouts are rendered and synced later).
+3. **Edit by chat in v1** (the simplest option): **Edit** asks the model for a new card. Inline editing is later.
+4. **Quick replies and Retry count** against the chat limit like any message in v1. Not counting a retry after a
+   failed turn (decided server-side, not by a client flag, which could be forged) is a later improvement.
+5. **Cards live as long as the chat history.** They are stored with the assistant message, never sent back to the
+   model (the model gets text only), and disappear with the message or when the chat is cleared.
 
 ## 11. Out of scope for v1
 
