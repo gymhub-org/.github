@@ -1,6 +1,8 @@
 # Calendar refactor: audit and 14-PR plan
 
-**Status:** proposal, **awaiting the owner's go**. Nothing has been started.
+**Status:** in progress. PRs 1-6, 9 and 13 are merged, and PR 12 except removing the debug route
+([backend#110](https://github.com/gymhub-org/gymhub-backend/issues/110)). The rest is tracked in
+[frontend#98](https://github.com/gymhub-org/gymhub-frontend/issues/98).
 **Proposed release:** v1.4.0 (minor: PRs 6, 7 and 12 are a significant refactor under the versioning rule).
 **Needs the owner's OK:** removing the debug route `GET /workouts/test-parse` (PR 12).
 
