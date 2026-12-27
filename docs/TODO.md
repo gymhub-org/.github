@@ -30,7 +30,6 @@ decisions and status live in [`roadmap.md`](roadmap.md). Delete a line when its 
 ## Engineering
 
 - [Pin every frontend dependency](https://github.com/gymhub-org/gymhub-frontend/issues/97)
-- [End-to-end and load tests](https://github.com/gymhub-org/.github/issues/26)
 - [Versioned database migrations](https://github.com/gymhub-org/gymhub-backend/issues/109)
 - [Split the models module](https://github.com/gymhub-org/gymhub-backend/issues/118)
 - [Drop the unused Fitbit columns](https://github.com/gymhub-org/gymhub-backend/issues/107)

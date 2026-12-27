@@ -1,0 +1,69 @@
+# End-to-end smoke test of the three services on a throwaway stack. See e2e/README.md.
+name: End-to-end
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['e2e/**', '.github/workflows/e2e.yml']
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      load:
+        description: Also run the load tests
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    name: Smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BACKEND_DIR: ${{ github.workspace }}/services/backend
+      AI_DIR: ${{ github.workspace }}/services/ai
+      FRONTEND_DIR: ${{ github.workspace }}/services/frontend
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: gymhub-org/gymhub-backend
+          path: services/backend
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: gymhub-org/gymhub-ai
+          path: services/ai
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: gymhub-org/gymhub-frontend
+          path: services/frontend
+
+      - name: Start the stack
+        working-directory: e2e
+        run: docker compose up -d --build --wait
+
+      - name: Smoke test
+        working-directory: e2e
+        run: docker compose run --rm runner python /e2e/tests/smoke.py
+
+      - name: Load tests
+        if: inputs.load
+        working-directory: e2e
+        run: |
+          set -o pipefail
+          docker compose run --rm runner python /e2e/load/load.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Service logs
+        if: failure()
+        working-directory: e2e
+        run: docker compose logs --no-color

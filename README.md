@@ -8,4 +8,6 @@ Organization profile (`profile/README.md`) and project-wide docs for GymHub.
 | [`docs/TODO.md`](docs/TODO.md) | Open work, one issue per item |
 | [`docs/new-implementations/`](docs/new-implementations/) | Cross-cutting specs, including the Google Health migration |
 
+[`e2e/`](e2e/) holds the end-to-end and load tests of the three services together.
+
 Per-service docs live in each repository: `gymhub-backend`, `gymhub-frontend`, `gymhub-ai`.
