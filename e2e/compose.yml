@@ -1,0 +1,95 @@
+# Throwaway stack for the end-to-end and load tests. Nothing here is a real credential.
+# The network is internal: no container can reach Google, Gemini or production.
+name: gymhub-e2e
+
+x-fake-values: &fake
+  GOOGLE_CLIENT_ID: e2e-client
+  GOOGLE_CLIENT_SECRET: e2e-not-a-secret
+  SECRET_KEY: e2e-signing-key-not-a-secret-000000000000
+
+x-shim: &shim
+  PYTHONPATH: /shim
+  E2E_FAKE_URL: http://fakes:9000
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: e2e
+      POSTGRES_PASSWORD: e2e
+      POSTGRES_DB: e2e
+    tmpfs: [/var/lib/postgresql]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U e2e]
+      interval: 2s
+      retries: 30
+
+  backend:
+    build: ${BACKEND_DIR:-../../gymhub-backend}
+    image: gymhub-e2e-backend
+    environment:
+      <<: [*fake, *shim]
+      DATABASE_URL: postgresql://e2e:e2e@db:5432/e2e
+      FRONTEND_URL: http://frontend:8080
+      ROOT_EMAILS: smoke@example.com
+      # Switches the API rate limits off, as the unit tests do.
+      # Required at startup. A fixed fake Fernet key: base64 of "e2e-fake-key-not-a-secret-000000".
+      HEALTH_TOKEN_ENCRYPTION_KEY: ZTJlLWZha2Uta2V5LW5vdC1hLXNlY3JldC0wMDAwMDA=
+      TESTING: "true"
+    volumes: ["./shim:/shim:ro,z"]
+    depends_on:
+      db: {condition: service_healthy}
+      fakes: {condition: service_healthy}
+    healthcheck: &health
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 3s
+      retries: 40
+
+  fakes:
+    image: gymhub-e2e-backend
+    command: [uvicorn, google:app, --app-dir, /fakes, --host, 0.0.0.0, --port, "9000"]
+    volumes: ["./fakes:/fakes:ro,z"]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=2)"]
+      interval: 2s
+      retries: 30
+    pull_policy: never
+
+  ai:
+    build:
+      context: ${AI_DIR:-../../gymhub-ai}
+      dockerfile: ai-server/Dockerfile
+    environment:
+      <<: [*fake, *shim]
+      BACKEND_URL: http://backend:8000
+      FRONTEND_URL: http://frontend:8080
+      GEMINI_API_KEY: e2e-not-a-key
+    volumes: ["./shim:/shim:ro,z"]
+    depends_on:
+      backend: {condition: service_healthy}
+    healthcheck: *health
+
+  frontend:
+    build: ${FRONTEND_DIR:-../../gymhub-frontend}
+    environment:
+      BACKEND_URL: http://backend:8000
+      AI_URL: http://ai:8000
+      GOOGLE_CLIENT_ID: e2e-client
+
+  runner:
+    image: gymhub-e2e-backend
+    pull_policy: never
+    profiles: [test]
+    environment:
+      BACKEND_URL: http://backend:8000
+      AI_URL: http://ai:8000
+      FRONTEND_URL: http://frontend:8080
+      FAKE_URL: http://fakes:9000
+      LOAD_USERS: ${LOAD_USERS:-10}
+      LOAD_SECONDS: ${LOAD_SECONDS:-20}
+      PYTHONPATH: /e2e/lib
+    volumes: ["./tests:/e2e/tests:ro,z", "./load:/e2e/load:ro,z", "./lib:/e2e/lib:ro,z"]
+
+networks:
+  default:
+    internal: true
