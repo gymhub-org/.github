@@ -18,6 +18,7 @@ decisions and status live in [`roadmap.md`](roadmap.md). Delete a line when its 
 
 - [Cards in the app](https://github.com/gymhub-org/gymhub-frontend/issues/99)
 - [Planned workouts from a chat plan](https://github.com/gymhub-org/gymhub-backend/issues/112)
+- [Release the chat cards and turn them on](https://github.com/gymhub-org/.github/issues/35): after backend#112, frontend#99 and a release
 - [Weekly plan and small card tools](https://github.com/gymhub-org/gymhub-ai/issues/38)
 
 ## Health, catalog and languages
@@ -43,5 +44,4 @@ decisions and status live in [`roadmap.md`](roadmap.md). Delete a line when its 
 ## Operations and documentation
 
 - [Finish the move to the new hosting](https://github.com/gymhub-org/.github/issues/24)
-- [Reasons for the repository split](https://github.com/gymhub-org/.github/issues/25): the decision record is written, the reasons are an open question
 - [Topics for the thesis report](https://github.com/gymhub-org/gymhub-tfg/issues/17) (private repository)
