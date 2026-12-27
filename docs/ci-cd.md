@@ -48,6 +48,7 @@ raise them. The caller job that has `uses:` must therefore grant what the workfl
 | `reusable-trivy-fs.yml` | `contents: read`, `security-events: write` |
 | `reusable-docker-ci.yml` | `contents: read` |
 | `reusable-release-image.yml` | `contents: write`, `packages: write` |
+| `reusable-sonarqube.yml` | `contents: read` |
 
 ## Workflows
 
@@ -126,6 +127,76 @@ Requirements on the caller:
 - `main` must have the branch rule described in Flow (`ci-ok` required, branches up to date).
 - The Dockerfile should accept the `APP_VERSION` and `GIT_COMMIT` build args.
 - The repository needs a `production` environment (can be empty) for the `deploy` job.
+
+### `reusable-sonarqube.yml`
+
+[SonarQube Cloud](https://docs.sonarsource.com/sonarqube-cloud/) analysis of duplication, complexity,
+security hotspots and coverage. **Not enabled yet:** no service calls it, and without `SONAR_TOKEN` it
+only prints a notice. Dependabot and fork pull requests get no secrets, so they are skipped too.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `organization` | required | SonarQube Cloud organization key |
+| `project-key` | required | SonarQube Cloud project key |
+| `args` | `''` | Extra `-D` properties: sources, tests, report paths |
+| `python-version` | `''` | Install uv and this Python first |
+| `node-version-file` | `''` | Install Node from this file first |
+| `coverage-command` | `''` | Command that writes the coverage report |
+
+#### Quality gate
+
+It applies the built-in **Sonar way** gate, which judges **new code only**:
+
+| Condition on new code | Threshold |
+|---|---|
+| Reliability rating (no new bugs) | A |
+| Security rating (no new vulnerabilities) | A |
+| Maintainability rating (limited new technical debt) | A |
+| Security hotspots reviewed | 100% |
+| Coverage | at least 80% |
+| Duplicated lines | at most 3% |
+
+With the default organization setting, coverage and duplication are ignored below 20 new lines.
+
+The gate is **informative**: the workflow does not wait for it and its check is not required. Once the
+results are trusted, add `-Dsonar.qualitygate.wait=true` to `args` and make the job part of `ci-ok`.
+
+#### Turning it on (owner)
+
+1. Sign in to [SonarQube Cloud](https://sonarcloud.io) with GitHub, create an organization linked to
+   `gymhub-org` on the free plan for public projects, and import the three services.
+2. In each project, turn **Automatic Analysis** off; it cannot run together with this workflow.
+3. Create a token and store it as the organization secret `SONAR_TOKEN`, limited to the three services.
+4. In each service, add the job below to `ci.yml`, with the real keys and this repository's commit SHA.
+5. Run it once on `main` (the services' CI only runs on pull requests, so add `workflow_dispatch` to
+   the triggers) to have a baseline, then save a screenshot of the dashboard for the project report.
+
+```yaml
+  sonarqube:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: gymhub-org/.github/.github/workflows/reusable-sonarqube.yml@<sha>
+    with:
+      organization: <organization-key>
+      project-key: <project-key>
+      # gymhub-backend
+      python-version: '3.14'
+      coverage-command: |
+        uv venv
+        uv pip install -r requirements.txt -r requirements-dev.txt pytest-cov
+        uv run --no-sync python -m pytest --cov=app --cov-report=xml
+      args: -Dsonar.sources=app -Dsonar.tests=tests -Dsonar.python.coverage.reportPaths=coverage.xml
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    permissions:
+      contents: read
+```
+
+For `gymhub-frontend`, use `node-version-file: .nvmrc`,
+`coverage-command: npm ci && npm run coverage -- --coverage.reporter=lcov` and
+`args: -Dsonar.sources=src -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info`. `gymhub-ai` has two
+Python packages: use `python-version: '3.11'`, run pytest with coverage in `ai-server` and `gymhub-mcp`,
+and list both reports, separated by a comma.
 
 ## Caller examples
 
