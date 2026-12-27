@@ -62,4 +62,4 @@ an open decision.
 - Published contact and private channel for vulnerability reports.
 - Supervisory authority.
 - Retention of request and incident records.
-- Retention periods and legal bases (see the [record](records-of-processing.md)).
+- Legal bases and the retention periods not yet decided (see the [record](records-of-processing.md)).
