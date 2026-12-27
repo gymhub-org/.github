@@ -9,6 +9,13 @@ Dokploy.
 A restore into a new, throwaway database was tested on 2026-12-16: all tables and row counts matched.
 Repeat that test from time to time; a backup that has not been restored is only a hope.
 
+## The encryption key
+
+Google tokens are stored encrypted. Keep the key **together with the backups, but not inside them**: in a
+separate safe place with the same care and for at least as long. A database restored without it keeps
+workouts and history, but its Google tokens cannot be read, so every user has to connect Google again.
+Restoring the original key recovers the tokens that were not replaced meanwhile.
+
 ## Restore
 
 To check a backup, or to recover from data loss:
@@ -19,7 +26,8 @@ To check a backup, or to recover from data loss:
 4. Restore into a **new, empty** database of the same PostgreSQL major version, from Dokploy or with
    the PostgreSQL client tools.
 5. Compare tables and row counts, and look at a few recent records.
-6. Point the backend at the restored database and start it. It applies any missing schema changes.
+6. Point the backend at the restored database, with the same encryption key, and start it. It migrates
+   the database to its own version before serving.
 7. Check `/health`, sign in and read your own history.
 8. Apply again the account erasures requested after the copy was made.
 

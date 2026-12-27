@@ -34,19 +34,34 @@ Each service is released on its own. The pipeline is described in [CI/CD](../ci-
    creates the GitHub Release and asks Dokploy to deploy `latest`.
 5. Check `/health` of the service and use the feature that changed.
 
-The backend changes the database schema by itself when it starts, one worker at a time. Take a backup
-before releasing a version that changes the schema or the data.
+The backend container migrates the database once (`python -m app.migrate`), before its workers start,
+and does not start if that fails. Take a backup before every release that adds a migration or changes
+data. See [database migrations](https://github.com/gymhub-org/gymhub-backend/blob/main/docs/migrations.md).
+
+The backend also needs its token encryption key (`HEALTH_TOKEN_ENCRYPTION_KEY`) at startup: without a
+valid one it does not start. Set it before the first release that requires it. See
+[token encryption key](https://github.com/gymhub-org/gymhub-backend/blob/main/docs/environment.md#token-encryption-key).
+
+**Everybody has to sign in again** after the first release that follows v1.3.3, because the session
+tokens change.
 
 ## Rollback
 
 > Not rehearsed. Try it once before relying on it.
 
+First decide what has to go back. Usually the application alone is enough: migrations are meant to be
+additive, so the previous release still runs on the newer schema.
+
 1. Find the last good version in the GitHub Releases of the service.
-2. In Dokploy, point the application at that version's image tag instead of `latest`, and redeploy.
-3. Check `/health`.
-4. After releasing the fix, point the application back at `latest`. Until then, new releases are not
+2. If that version predates the encryption of Calendar tokens, first run
+   `python -m app.token_migration decrypt` in the running backend container. Without this the old version
+   cannot read them.
+3. If the schema has to go back too, run `alembic downgrade <revision>` with the image that **contains**
+   the migration, before deploying the older one.
+4. In Dokploy, point the application at that version's image tag instead of `latest`, and redeploy.
+5. Check `/health`.
+6. After releasing the fix, point the application back at `latest`. Until then, new releases are not
    picked up.
 
-**The database does not roll back with the image.** There are no downgrade scripts. If the old version
-cannot read the newer schema or data, the choice is between fixing forward and
-[restoring a backup](data.md#restore), which loses what was written after it.
+The first migration (the baseline) cannot be downgraded, because it holds all user data. Going back
+past it means [restoring a backup](data.md#restore), which loses what was written afterwards.
