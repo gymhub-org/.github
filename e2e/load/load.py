@@ -7,7 +7,7 @@ import statistics
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from client import BACKEND, add_event, new_calendar, sign_in, sync
+from client import BACKEND, add_event, connect_calendar, new_calendar, sign_in, sync
 
 USERS = int(os.environ["LOAD_USERS"])
 SECONDS = int(os.environ["LOAD_SECONDS"])
@@ -24,7 +24,9 @@ ENDPOINTS = [
 
 
 def prepare(number):
-    session = sign_in(f"load{number}@example.com")
+    email = f"load{number}@example.com"
+    session = sign_in(email)
+    connect_calendar(session, email)
     calendar_id = new_calendar(session)
     for day in range(1, WORKOUTS_PER_USER + 1):
         add_event(calendar_id, f"Load {day}", ["Pecho - E2E Press 40x10, 45x8, 50x6"], day)

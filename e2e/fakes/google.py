@@ -53,7 +53,11 @@ async def token(request: Request):
     if form.get("grant_type") == "refresh_token":
         email = form["refresh_token"].removeprefix("rt-")
         return {"access_token": f"at-{email}", "expires_in": 3600, "token_type": "Bearer"}
-    email = form["code"].removeprefix("e2e:")
+    # "e2e:<email>" signs in; "e2e-calendar:<email>" also grants Calendar, as the second consent screen does.
+    kind, email = form["code"].split(":", 1)
+    scope = "openid email profile"
+    if kind == "e2e-calendar":
+        scope += " https://www.googleapis.com/auth/calendar"
     now = int(time.time())
     claims = {
         "iss": "https://accounts.google.com",
@@ -69,6 +73,7 @@ async def token(request: Request):
         "access_token": f"at-{email}",
         "refresh_token": f"rt-{email}",
         "id_token": jwt.encode(claims, PRIVATE_KEY, algorithm="RS256", headers={"kid": KEY_ID}),
+        "scope": scope,
         "expires_in": 3600,
         "token_type": "Bearer",
     }

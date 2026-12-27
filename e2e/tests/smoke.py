@@ -5,7 +5,7 @@ import requests
 
 from client import (
     AI, BACKEND, CALENDAR, FAKE, FAKE_AUTH, FRONTEND,
-    add_event, check, event_body, new_calendar, ok, sign_in, sync, when, workouts,
+    add_event, check, connect_calendar, event_body, grant_consents, new_calendar, ok, sign_in, sync, when, workouts,
 )
 
 ONE = [(10, 40.0)]
@@ -107,8 +107,10 @@ def main():
     check_frontend()
     print("ok  frontend serves the app and points at the backend")
     session = sign_in("smoke@example.com")
+    check(not ok(session.get(f"{BACKEND}/auth/me", timeout=30)).json()["has_calendar"], "sign-in granted a calendar")
+    connect_calendar(session, "smoke@example.com")
     calendar_id = new_calendar(session)
-    print("ok  sign-in and calendar selection")
+    print("ok  sign-in, calendar connection and selection")
 
     # An imported event is how a fresh catalog gets its first exercise.
     add_event(calendar_id, "Seed", lines(ONE), 20)
@@ -122,6 +124,12 @@ def main():
         else:
             pull(session, calendar_id, number, sets, operation)
         print(f"ok  calendar {direction} {operation}, {len(sets)} set(s), {locale}")
+
+    refused = session.get(f"{BACKEND}/assistant/history", timeout=30)
+    check(refused.status_code == 403 and "consent_required" in refused.text,
+          f"the assistant answered without consent: {refused.status_code} {refused.text[:200]}")
+    grant_consents(session)
+    print("ok  the assistant is refused until the user consents")
 
     check_chat(session)
     print("ok  chat answers with data read through MCP")

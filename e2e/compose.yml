@@ -33,6 +33,8 @@ services:
       FRONTEND_URL: http://frontend:8080
       ROOT_EMAILS: smoke@example.com
       # Switches the API rate limits off, as the unit tests do.
+      # Required at startup. A fixed fake Fernet key: base64 of "e2e-fake-key-not-a-secret-000000".
+      HEALTH_TOKEN_ENCRYPTION_KEY: ZTJlLWZha2Uta2V5LW5vdC1hLXNlY3JldC0wMDAwMDA=
       TESTING: "true"
     volumes: ["./shim:/shim:ro,z"]
     depends_on:

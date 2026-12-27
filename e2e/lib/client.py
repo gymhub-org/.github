@@ -27,19 +27,20 @@ def when(days_ago: int, hour: int = 10) -> str:
 
 
 def sign_in(email: str) -> requests.Session:
+    """Sign in with Google. Calendar access and consents are separate steps, as for a real user."""
     session = requests.Session()
     body = ok(session.post(f"{BACKEND}/auth/google", json={"code": f"e2e:{email}"}, timeout=30)).json()
     session.headers["Authorization"] = f"Bearer {body['access_token']}"
-    grant_consents(session)
     return session
 
 
+def connect_calendar(session: requests.Session, email: str) -> None:
+    ok(session.post(f"{BACKEND}/auth/calendar", json={"code": f"e2e-calendar:{email}"}, timeout=30))
+
+
 def grant_consents(session: requests.Session) -> None:
-    """Accept every purpose, when the backend asks for consent."""
-    response = session.get(f"{BACKEND}/users/me/consents", timeout=30)
-    if response.status_code == 404:
-        return
-    for consent in ok(response).json()["consents"]:
+    """Accept the current text of every purpose."""
+    for consent in ok(session.get(f"{BACKEND}/users/me/consents", timeout=30)).json()["consents"]:
         url = f"{BACKEND}/users/me/consents/{consent['purpose']}"
         ok(session.put(url, json={"version": consent["current_version"]}, timeout=30))
 
