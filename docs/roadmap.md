@@ -4,16 +4,17 @@ Single entry point for anyone (person or agent session) picking up GymHub work.
 Read this first, then the detailed spec linked from each phase. Open work is listed in
 [`TODO.md`](TODO.md), one issue per item. Update the **Status** column and the **Log** after each merged PR.
 
-Last updated: 2026-12-27 (calendar fixes and chat card base merged, not released yet).
+Last updated: 2026-12-27 (v1.4.0 released in the three services).
 
 ## Where we are
 
-- Production runs **v1.3.3** in `gymhub-backend` and `gymhub-frontend` and **v1.3.1** in `gymhub-ai`
-  (tagged and deployed on 2026-12-24), with `HEALTH_PROVIDER=google`. v1.3.2 added the language
+- Production runs **v1.4.0** in `gymhub-backend` (`6a2c5cd`), `gymhub-ai` (`b49942b`) and
+  `gymhub-frontend` (`60bf38f`), deployed on 2026-12-27, with `HEALTH_PROVIDER=google`; see below.
+  Earlier releases (2026-12-24): v1.3.2 added the language
   registry and Turkish; v1.3.3 the owner-driven Analytics redesign and two calendar fixes. v1.3.1 followed v1.3.0 the same day: it
   restored the exercise catalog after an incident (see the log) and brought performance work, the
   flatter restyle, localized API messages and the forearms, adductors and abductors muscle groups.
-  The catalog has 723 exercises (708 library + 15 owner).
+  The catalog had 722 exercises at the v1.4.0 release.
 - Phase 8 (exercise catalog and set model) is **done and deployed**: global catalog with English
   canonical names and Spanish translations, aliases, the vendored free-exercise-db library (713
   entries, pinned to commit `a304abf2`), set model by tracking type, catalog search, exercise detail
@@ -30,9 +31,23 @@ Last updated: 2026-12-27 (calendar fixes and chat card base merged, not released
   not rewritten**: that waits for the owner's review.
 - Two refactor passes are merged in the three repositories (audit and result in
   `docs/refactor-audit-2026-12-24.md` of each).
-- **Merged after the last release and not deployed** (2026-12-27): calendar refactor fixes, the
-  time-only update, the sedentary-minutes fix in health sync, and the base of the chat cards (behind
-  `CHAT_CARDS_ENABLED`; the app cannot draw any card yet).
+- **v1.4.0 (2026-12-27):**
+  - Production `/health` of the backend and AI services reports 1.4.0. The app loads at 375 px and
+    Google sign-in is requested with `openid email profile` and no CSP violation. **No real sign-in
+    was done.**
+  - The database applied Alembic revisions 0001-0011 at start, with the same user, exercise and set
+    counts before and after. Calendar tokens are now encrypted. The unused Fitbit tokens were
+    cleared; their columns stay until a later release.
+  - Everyone signs in again once. The assistant and health sync wait for the user's consent.
+  - Chat cards are on in production (`CHAT_CARDS_ENABLED`, since 15:45 UTC). No card has been seen
+    yet with a real account.
+  - Before the release: a green [end-to-end run](https://github.com/gymhub-org/.github/actions/runs/52130923396)
+    with load tests (0 errors), and an upgrade from v1.3.3 rehearsed with synthetic data on
+    PostgreSQL 17 and 18, not on a copy of production.
+  - Not in the release: the models split
+    ([backend#156](https://github.com/gymhub-org/gymhub-backend/pull/156)).
+  - Pending for the owner: a real Google sign-in and Calendar check, a real phone, the neck exercise
+    import, the rewrite of past Calendar events and the chat retention period.
 - Each service has its own Dockerfile and CI. A version tag builds the image, scans it, publishes it to
   GHCR and deploys it. See [`ci-cd.md`](ci-cd.md).
 - **Owner decision (2026-12-24): no backward compatibility.** The old data is normalized to the
@@ -87,8 +102,8 @@ charge** after an application process, with Dokploy on top.
 | 6 | Docs and ADR (monorepo vs organization) | Done | [ADR 1](adr/0001-split-the-monorepo.md), [deployment](deployment/README.md) |
 | 7 | Later: cross-repository end-to-end tests | Smoke test and load tests in place; no browser tests | [e2e](../e2e/README.md) |
 | 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | Done (v1.3.0 and v1.3.1 on 2026-12-24); Calendar rewrite pending owner review | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
-| 9 | Calendar refactor: must-fix bugs, domain extraction, redesign (14 PRs) | In progress: PRs 1-6, 9, 13 and most of 12 merged, unreleased | [`new-implementations/calendar-refactor.md`](new-implementations/calendar-refactor.md), [frontend#98](https://github.com/gymhub-org/gymhub-frontend/issues/98), [backend#110](https://github.com/gymhub-org/gymhub-backend/issues/110) |
-| 10 | Chat generative UI: cards, charts, weekly plan with an add button | In progress: card base (phase 2) and chart tool merged, unreleased | [`new-implementations/chat-generative-ui.md`](new-implementations/chat-generative-ui.md), [frontend#99](https://github.com/gymhub-org/gymhub-frontend/issues/99), [backend#112](https://github.com/gymhub-org/gymhub-backend/issues/112), [ai#38](https://github.com/gymhub-org/gymhub-ai/issues/38) |
+| 9 | Calendar refactor: must-fix bugs, domain extraction, redesign (14 PRs) | In progress: PRs 1-6, 9, 12 and 13 released in v1.4.0 | [`new-implementations/calendar-refactor.md`](new-implementations/calendar-refactor.md), [frontend#98](https://github.com/gymhub-org/gymhub-frontend/issues/98), [backend#110](https://github.com/gymhub-org/gymhub-backend/issues/110) |
+| 10 | Chat generative UI: cards, charts, weekly plan with an add button | Released in v1.4.0 and on; not yet seen with a real account | [`new-implementations/chat-generative-ui.md`](new-implementations/chat-generative-ui.md), [frontend#99](https://github.com/gymhub-org/gymhub-frontend/issues/99), [backend#112](https://github.com/gymhub-org/gymhub-backend/issues/112), [ai#38](https://github.com/gymhub-org/gymhub-ai/issues/38) |
 
 Phase 2 was planned to finish in the monorepo before the split; it was decided on 2026-12-13 to split
 first and finish it per repository. Phase 3 shares the OAuth work with phase 2
@@ -169,8 +184,11 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-24 | backend #87-#88, frontend #74-#76 | Planned workouts list only exercises the user has done (max 8 per muscle, description kept under 8000 chars); future and multi-workout days deletable from the day modal; anti-slop UI principles and per-screen audit (`docs/UI/` in the frontend); Analytics redesigned with the owner (one period, paired KPIs, searchable evolution picker, health cross) and `max-lifts?days=`. |
 | 2026-12-24 | v1.3.3 | Released and deployed in `gymhub-backend` (`35c4a40`) and `gymhub-frontend` (`550fae0`); production `/health` reports 1.3.3. Planned workouts created before it keep their old 145 stored sets until re-created or rewritten. |
 | 2026-12-16 | ops | Daily off-site database backups; restore tested on a throwaway database. |
-| 2026-12-25 | backend #89-#96, frontend #77-#86, ai #31-#32 | Calendar refactor PRs 1-6, 9, 12 (except the debug route) and 13; sedentary minutes fetched again; chat cards stored and streamed, chart tool behind `CHAT_CARDS_ENABLED`; ruff rules and Prettier. Not released. |
-| 2026-12-26 | frontend #87 | The app no longer says it is hosted on Render. Not released. |
+| 2026-12-25 | backend #89-#96, frontend #77-#86, ai #31-#32 | Calendar refactor PRs 1-6, 9, 12 (except the debug route) and 13; sedentary minutes fetched again; chat cards stored and streamed, chart tool behind `CHAT_CARDS_ENABLED`; ruff rules and Prettier. Released in v1.4.0. |
+| 2026-12-26 | frontend #87 | The app no longer says it is hosted on Render. Released in v1.4.0. |
+| 2026-12-27 | backend #97, #119-#123, #127-#128, #132, #134-#155, #157; frontend #101-#106, #108-#110, #116, #118-#123, #125-#126, #131, #134-#136; ai #37, #40-#42, #44-#54 | Privacy and security work (versioned migrations, consents, account export and deletion, encrypted Calendar tokens, server-side sessions, logs without personal data, enforced CSP), separate Calendar connection, chat card tools and weekly plans, session notes, neck muscle group, Calendar and analytics fixes, account and analytics screens, MIT license. |
+| 2026-12-27 | .github #27, #30-#34 | One issue per open item, MIT license, ADR 1, deployment docs, end-to-end and load tests, reusable SonarQube Cloud workflow. |
+| 2026-12-27 | v1.4.0 | Released and deployed in the three repositories. |
 
 ## Known issues
 
