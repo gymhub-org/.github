@@ -84,7 +84,7 @@ charge** after an application process, with Dokploy on top.
 | 3 | Public launch on `gymhub.ivansevill.com` | Live on the domain; OAuth and old-hosting checks pending | [#24](https://github.com/gymhub-org/.github/issues/24) |
 | 4 | Split the monorepo into the `gymhub-org` GitHub organization | Done (2026-12-13) | See [Repository split](#repository-split) |
 | 5 | Dockerfile and CI/CD per repository | Done | [CI/CD and branching](#cicd-and-branching), [end-to-end and load tests](../e2e/README.md) |
-| 6 | Docs and ADR (monorepo vs organization) | Deployment docs and ADR written; reasons for the split still open | [ADR 1](adr/0001-split-the-monorepo.md), [deployment](deployment/README.md), [#25](https://github.com/gymhub-org/.github/issues/25) |
+| 6 | Docs and ADR (monorepo vs organization) | Done | [ADR 1](adr/0001-split-the-monorepo.md), [deployment](deployment/README.md) |
 | 7 | Later: cross-repository end-to-end tests | Smoke test and load tests in place; no browser tests | [e2e](../e2e/README.md) |
 | 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | Done (v1.3.0 and v1.3.1 on 2026-12-24); Calendar rewrite pending owner review | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
 | 9 | Calendar refactor: must-fix bugs, domain extraction, redesign (14 PRs) | In progress: PRs 1-6, 9, 13 and most of 12 merged, unreleased | [`new-implementations/calendar-refactor.md`](new-implementations/calendar-refactor.md), [frontend#98](https://github.com/gymhub-org/gymhub-frontend/issues/98), [backend#110](https://github.com/gymhub-org/gymhub-backend/issues/110) |

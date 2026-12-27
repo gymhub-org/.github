@@ -1,14 +1,26 @@
 # 1. Split the monorepo into a GitHub organization
 
 - **Status:** accepted and carried out on 2026-12-13. Recorded afterwards, on 2026-12-27.
-- **Sources:** the [roadmap](../roadmap.md), [CI/CD](../ci-cd.md) and the git history. What they do not
-  say is listed under [open questions](#open-questions), not reconstructed.
+- **Sources:** the owner, 2026-12-27, for the reasons; the [roadmap](../roadmap.md),
+  [CI/CD](../ci-cd.md) and the git history for the rest. What none of them says is listed under
+  [unknown](#unknown), not reconstructed.
 
 ## Context
 
 GymHub lived in one repository, `IvanSevill/GymHub`, with `backend/`, `frontend-react/`, `ai-server/`
 and `gymhub-mcp/`, and a `develop` + `main` flow. At that time the plan also had pending a health
 provider migration, a public launch on its own domain, and a Dockerfile and CI/CD per service.
+
+## Reasons
+
+From the owner, 2026-12-27:
+
+1. **Order**, the main reason: an organization keeps the project tidier, with the thesis repository
+   (`gymhub-tfg`) as one more private repository in it.
+2. **Continuous delivery:** the split made it possible.
+
+Our observation, not one of the owner's reasons: a monorepo can also have continuous delivery. Here the
+split made it simpler, with one version, image and pipeline per service.
 
 ## Options
 
@@ -46,10 +58,9 @@ What can be observed since the split:
   [end-to-end tests](https://github.com/gymhub-org/.github/issues/26) exist.
 - The old repository is frozen as history.
 
-## Open questions
+## Unknown
 
-For the owner:
+No source says:
 
-1. Why was the monorepo split?
-2. Why an organization instead of separate repositories under the personal account?
-3. Why split before finishing the migration?
+- why the split came before finishing the health provider migration;
+- which other alternatives were considered.
