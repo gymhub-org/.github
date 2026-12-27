@@ -1,0 +1,94 @@
+# Reusable: SonarQube Cloud analysis, informative. Does nothing while the caller passes no token.
+# See docs/ci-cd.md.
+name: Reusable - SonarQube Cloud
+
+on:
+  workflow_call:
+    inputs:
+      organization:
+        description: SonarQube Cloud organization key.
+        type: string
+        required: true
+      project-key:
+        description: SonarQube Cloud project key.
+        type: string
+        required: true
+      args:
+        description: Extra scanner arguments, one -D property per line (sources, tests, report paths).
+        type: string
+        default: ''
+      python-version:
+        description: Install uv with this Python before the coverage command. Empty to skip.
+        type: string
+        default: ''
+      node-version-file:
+        description: Install Node from this file before the coverage command. Empty to skip.
+        type: string
+        default: ''
+      coverage-command:
+        description: Shell command that runs the tests and writes the coverage report. Empty to skip.
+        type: string
+        default: ''
+    secrets:
+      SONAR_TOKEN:
+        description: SonarQube Cloud token. Without it every step is skipped.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  analysis:
+    name: SonarQube Cloud analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check for the token
+        id: token
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [[ -z "$SONAR_TOKEN" ]]; then
+            echo "::notice::SONAR_TOKEN is not set; skipping the analysis."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Full history: the scanner needs it to tell new code from old.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        if: steps.token.outputs.present == 'true'
+        with:
+          fetch-depth: 0
+
+      - name: Set up uv
+        if: steps.token.outputs.present == 'true' && inputs.python-version != ''
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Set up Node
+        if: steps.token.outputs.present == 'true' && inputs.node-version-file != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+
+      - name: Coverage report
+        if: steps.token.outputs.present == 'true' && inputs.coverage-command != ''
+        env:
+          COVERAGE_COMMAND: ${{ inputs.coverage-command }}
+        run: bash -euo pipefail -c "$COVERAGE_COMMAND"
+
+      # The quality gate is not awaited, so a failed gate does not fail this job.
+      - name: Scan
+        if: steps.token.outputs.present == 'true'
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.organization=${{ inputs.organization }}
+            -Dsonar.projectKey=${{ inputs.project-key }}
+            ${{ inputs.args }}

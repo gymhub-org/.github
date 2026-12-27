@@ -37,6 +37,7 @@ decisions and status live in [`roadmap.md`](roadmap.md). Delete a line when its 
 - [Share the MCP backend client core](https://github.com/gymhub-org/gymhub-ai/issues/39)
 - [Type checker in the AI server](https://github.com/gymhub-org/gymhub-ai/issues/34)
 - [Contrast of secondary text](https://github.com/gymhub-org/gymhub-frontend/issues/90)
+- [SonarQube Cloud in the three services](https://github.com/gymhub-org/.github/issues/29): workflow ready, waits for the owner's account and token
 
 ## Operations and documentation
 
