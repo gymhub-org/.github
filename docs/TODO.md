@@ -43,5 +43,4 @@ decisions and status live in [`roadmap.md`](roadmap.md). Delete a line when its 
 
 - [Finish the move to the new hosting](https://github.com/gymhub-org/.github/issues/24)
 - [Document the production deployment](https://github.com/gymhub-org/.github/issues/23)
-- [Decision record for the repository split](https://github.com/gymhub-org/.github/issues/25)
 - [Topics for the thesis report](https://github.com/gymhub-org/gymhub-tfg/issues/17) (private repository)
