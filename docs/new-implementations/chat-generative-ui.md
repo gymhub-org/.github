@@ -1,6 +1,6 @@
 # GymChat generative UI: cards, charts and a weekly plan the user adds with a button
 
-Status: **proposal; owner decisions recorded in section 10**. Written 2026-12-24.
+Status: **in progress**. Phase 2 and the chart tool (3b) are merged; owner decisions are in section 10.
 
 Goal: a visually nicer chat, charts inside the chat, and weekly plans shown as a card the user adds with a
 button, with **no textual confirmation** ("yes, create it") and **no write made by the model**. Guiding

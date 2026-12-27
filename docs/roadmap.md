@@ -1,10 +1,10 @@
 # Roadmap and current status
 
 Single entry point for anyone (person or agent session) picking up GymHub work.
-Read this first, then the detailed spec linked from each phase.
-Update the **Status** column and the **Log** at the end of every merged PR.
+Read this first, then the detailed spec linked from each phase. Open work is listed in
+[`TODO.md`](TODO.md), one issue per item. Update the **Status** column and the **Log** after each merged PR.
 
-Last updated: 2026-12-24 (v1.3.3 released: Analytics redesign and calendar fixes; chat cards in progress).
+Last updated: 2026-12-27 (calendar fixes and chat card base merged, not released yet).
 
 ## Where we are
 
@@ -30,6 +30,11 @@ Last updated: 2026-12-24 (v1.3.3 released: Analytics redesign and calendar fixes
   not rewritten**: that waits for the owner's review.
 - Two refactor passes are merged in the three repositories (audit and result in
   `docs/refactor-audit-2026-12-24.md` of each).
+- **Merged after the last release and not deployed** (2026-12-27): calendar refactor fixes, the
+  time-only update, the sedentary-minutes fix in health sync, and the base of the chat cards (behind
+  `CHAT_CARDS_ENABLED`; the app cannot draw any card yet).
+- Each service has its own Dockerfile and CI. A version tag builds the image, scans it, publishes it to
+  GHCR and deploys it. See [`ci-cd.md`](ci-cd.md).
 - **Owner decision (2026-12-24): no backward compatibility.** The old data is normalized to the
   standard; the past Google Calendar events are rewritten to the standard notation only with extreme
   care (backup, dry run with verification, owner review, batched apply, restore). The legacy-compat
@@ -39,46 +44,14 @@ Last updated: 2026-12-24 (v1.3.3 released: Analytics redesign and calendar fixes
 
 ## Next
 
-Plans written and waiting for the owner:
+Open work is in [`TODO.md`](TODO.md). In progress: the
+[privacy and data protection plan](https://github.com/gymhub-org/.github/issues/21), which orders its own
+tasks. Decisions that wait for the owner:
 
-- **Calendar refactor** ([`new-implementations/calendar-refactor.md`](new-implementations/calendar-refactor.md)):
-  audit and 14 small PRs, must-fix bugs first (strength sessions shown as cardio, silent time errors,
-  edit draft padded with the muscle catalog, sync toasts, weekly titles in English). Awaiting the owner's
-  go; proposed release **v1.4.0**; removing `GET /workouts/test-parse` needs the owner's OK.
-- **Chat generative UI** ([`new-implementations/chat-generative-ui.md`](new-implementations/chat-generative-ui.md)):
-  cards, charts and an add-to-plan weekly plan in GymChat. Its five open questions are for the owner.
-
-Still open for the owner:
-
-- **Neck muscle group:** the library has 5 neck exercises and no GymHub group for them. Undecided.
-- **"Patada de gluteos"** (no sets) duplicates the library's "Glute Kickback". Kept as is, so nothing
-  is merged without a decision.
-- **Turkish case-folding** (`İ`/`ı` in search and matching) is deliberately deferred by the owner.
-  The dynamic locale registry and a machine-translated Turkish are merged (backend #85-#86, frontend
-  #72-#73) and released in v1.3.2. Adding a language is one folder in the backend
-  (`app/i18n/locales/<code>/`) and one file in the frontend (`src/i18n/locales/<code>.ts`).
-
-## Handoff steps
-
-Handoff updated on 2026-12-24 after the v1.3.0 release (the v1.3.1 items are in the log). In this order:
-
-1. **Owner review of the Calendar rewrite** (`scripts/rewrite_calendar_events.py`: backup, dry run,
-   review, batched apply). The first sync after the rewrite drops the 0 kg placeholder sets.
-2. **Remove the legacy-compat code** (old Calendar formats, legacy write-back, later the
-   `value`/`measurement` columns) once the rewrite is applied.
-3. Refactor leftovers that were judged too risky for one night (see each repository's audit):
-   backend legacy parser and write-back cleanup, Alembic, `models.py` split; AI shared
-   `backend_client` core, generated tool wrappers, type checker in CI; frontend remaining
-   accessibility and contrast items of the UX review.
-4. **GPS**: test with a real GPS run, then decide fix or remove.
-5. Product decisions pending: GymHub muscle group for the neck (library muscle with no group today).
-   Done in v1.3.1: the confirmation on the admin "reformat calendar" action and the forearms,
-   adductors and abductors groups.
-
-Smaller pending items: remove `FITBIT_*` variables from Dokploy and from the `.env.example` files;
-rename the Fitbit database tables and columns with a real migration; atomic chat rate-limit count in
-the backend; product decision on workouts with an empty title or no sets; test phase 3 (pair-wise
-Calendar sync, E2E smoke); remove the debug `GET /workouts/test-parse` route (needs the owner's OK).
+- Calendar rewrite review ([backend#113](https://github.com/gymhub-org/gymhub-backend/issues/113)).
+- Empty workouts ([backend#115](https://github.com/gymhub-org/gymhub-backend/issues/115)).
+- Neck muscle group and a duplicated exercise ([backend#116](https://github.com/gymhub-org/gymhub-backend/issues/116)).
+- Turkish case folding is deliberately deferred ([backend#117](https://github.com/gymhub-org/gymhub-backend/issues/117)).
 
 ### Local development stack
 
@@ -100,7 +73,7 @@ charge** after an application process, with Dokploy on top.
 - **Same zero-cost philosophy**: the project still costs nothing to host.
 - **More control**: no cold starts, no vendor limits, full ownership of the data, and one place to
   observe and operate every service.
-- This is the context for the TFG comparison of both deployment models (see `docs/TODO.md`).
+- This is the context for the TFG comparison of both deployment models (see [the report topics](https://github.com/gymhub-org/gymhub-tfg/issues/17), private).
 
 ## Phases, in order
 
@@ -108,14 +81,14 @@ charge** after an application process, with Dokploy on top.
 |---|---|---|---|
 | 1 | Pre-split cleanup of the monorepo | Done (PR #72) | Legacy hosting files, dead MCP database code, pinned dependencies |
 | 2 | Fitbit Web API → Google Health API migration | Done (v1.1.0 on 2026-12-20; Fitbit removed in v1.2.0 on 2026-12-23) | [`new-implementations/migration-google-health-api.md`](new-implementations/migration-google-health-api.md) |
-| 3 | Public launch on `gymhub.ivansevill.com` | Pending | Homepage and privacy policy on the domain, OAuth redirect URIs, CORS, `VITE_API_URL` |
+| 3 | Public launch on `gymhub.ivansevill.com` | Live on the domain; OAuth and old-hosting checks pending | [#24](https://github.com/gymhub-org/.github/issues/24) |
 | 4 | Split the monorepo into the `gymhub-org` GitHub organization | Done (2026-12-13) | See [Repository split](#repository-split) |
-| 5 | Dockerfile and CI/CD per repository | Pending | See [CI/CD and branching](#cicd-and-branching) |
-| 6 | Docs and ADR (monorepo vs organization) | Pending | |
-| 7 | Later: cross-repository end-to-end tests | Postponed | |
+| 5 | Dockerfile and CI/CD per repository | Done; end-to-end and load tests pending | [CI/CD and branching](#cicd-and-branching), [#26](https://github.com/gymhub-org/.github/issues/26) |
+| 6 | Docs and ADR (monorepo vs organization) | Pending | [#23](https://github.com/gymhub-org/.github/issues/23), [#25](https://github.com/gymhub-org/.github/issues/25) |
+| 7 | Later: cross-repository end-to-end tests | Postponed | [#26](https://github.com/gymhub-org/.github/issues/26) |
 | 8 | Exercise catalog: global catalog, aliases, open library, set model by tracking type | Done (v1.3.0 and v1.3.1 on 2026-12-24); Calendar rewrite pending owner review | [`new-implementations/exercise-catalog.md`](new-implementations/exercise-catalog.md); reconciled with Q1, Q3 and Q4 of the [refactor plan](new-implementations/refactor-plan.md) |
-| 9 | Calendar refactor: must-fix bugs, domain extraction, redesign (14 PRs) | Proposed, awaiting the owner's go (v1.4.0) | [`new-implementations/calendar-refactor.md`](new-implementations/calendar-refactor.md) |
-| 10 | Chat generative UI: cards, charts, weekly plan with an add button | Proposed, open questions for the owner | [`new-implementations/chat-generative-ui.md`](new-implementations/chat-generative-ui.md) |
+| 9 | Calendar refactor: must-fix bugs, domain extraction, redesign (14 PRs) | In progress: PRs 1-6, 9, 13 and most of 12 merged, unreleased | [`new-implementations/calendar-refactor.md`](new-implementations/calendar-refactor.md), [frontend#98](https://github.com/gymhub-org/gymhub-frontend/issues/98), [backend#110](https://github.com/gymhub-org/gymhub-backend/issues/110) |
+| 10 | Chat generative UI: cards, charts, weekly plan with an add button | In progress: card base (phase 2) and chart tool merged, unreleased | [`new-implementations/chat-generative-ui.md`](new-implementations/chat-generative-ui.md), [frontend#99](https://github.com/gymhub-org/gymhub-frontend/issues/99), [backend#112](https://github.com/gymhub-org/gymhub-backend/issues/112), [ai#38](https://github.com/gymhub-org/gymhub-ai/issues/38) |
 
 Phase 2 was planned to finish in the monorepo before the split; it was decided on 2026-12-13 to split
 first and finish it per repository. Phase 3 shares the OAuth work with phase 2
@@ -163,7 +136,7 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-13 | ~~Fitbit migration before the split, in the monorepo.~~ Superseded: split done first (same day); the migration continues per repository. |
 | 2026-12-13 | Public launch on `gymhub.ivansevill.com` **without** Google OAuth verification: Production-unverified mode, 100-user cap and warning screen accepted. |
 | 2026-12-13 | Migration decisions (OAuth client, legacy data, naming, webhooks): see the migration spec. |
-| 2026-12-13 | Secret rotation and the private thesis backup are deferred; secrets will be set again in Dokploy. |
+| 2026-12-13 | Some operational follow-ups, including the private thesis backup, are deferred. |
 | 2026-12-23 | Exercise catalog goals agreed (global catalog, Calendar history kept through aliases, open library as standard, tracking-type set model, admin panel review, i18n-ready names). Decisions 1-22 taken (English canonical names, names as DB translations, per-user language, no rewrite of old events, free-exercise-db data, custom entries for unmatched owner exercises, request flow kept, pending-mapping list, translation files, per-unit validation, RESTRICT cascades, secondary muscles, exercise detail screen with body figure, library fully local and offline); principle: modular, simple, scalable. |
 | 2026-12-23 | Set model redesign (decisions 23-26): `reps` is a count, not a unit; one `exercise_sets` row per set with `set_number`, `reps`, `weight_kg`, `duration_s`, `distance_m`; sets per muscle is the common volume metric, load/time/reps per exercise type, seconds never added to kg; legacy rows keep the old formula; cardio becomes its own category outside muscle balance. Supersedes per-unit validation (decision 11). |
 | 2026-12-23 | v1.2.0 tagged for the three services together, although the contract rename is breaking: all consumers are in-house and released at once. |
@@ -194,13 +167,11 @@ Applies to the `gymhub-org` repositories. The old monorepo used a `develop` + `m
 | 2026-12-24 | v1.3.2 | Released and deployed in `gymhub-backend` and `gymhub-frontend` (backend `main` at `1ace5ef`, frontend at `221d436`); production `GET /locales` lists `tr`. Turkish texts are machine translated and not reviewed. |
 | 2026-12-24 | backend #87-#88, frontend #74-#76 | Planned workouts list only exercises the user has done (max 8 per muscle, description kept under 8000 chars); future and multi-workout days deletable from the day modal; anti-slop UI principles and per-screen audit (`docs/UI/` in the frontend); Analytics redesigned with the owner (one period, paired KPIs, searchable evolution picker, health cross) and `max-lifts?days=`. |
 | 2026-12-24 | v1.3.3 | Released and deployed in `gymhub-backend` (`35c4a40`) and `gymhub-frontend` (`550fae0`); production `/health` reports 1.3.3. Planned workouts created before it keep their old 145 stored sets until re-created or rewritten. |
+| 2026-12-16 | ops | Daily off-site database backups; restore tested on a throwaway database. |
+| 2026-12-25 | backend #89-#96, frontend #77-#86, ai #31-#32 | Calendar refactor PRs 1-6, 9, 12 (except the debug route) and 13; sedentary minutes fetched again; chat cards stored and streamed, chart tool behind `CHAT_CARDS_ENABLED`; ruff rules and Prettier. Not released. |
+| 2026-12-26 | frontend #87 | The app no longer says it is hosted on Render. Not released. |
 
 ## Known issues
 
-- Pre-existing test failures (inherited from the monorepo `develop`) (not caused by recent work):
-  - `gymhub-backend`: `tests/test_weight.py::test_log_weight_upserts_same_date`
-  - `gymhub-ai`: 7 tests in `gymhub-mcp/tests/test_read_tools_batch2.py` and `test_read_tools_rest.py`, which still
-    expect old backend endpoints (for example `/workouts/fitbit-pending`).
 - `ai-server` and `gymhub-mcp` pin `pydantic==2.11.10`, which has no Python 3.14 wheels: test them on
   Python 3.11, the version in `ai-server/Dockerfile` (`gymhub-ai`). The backend uses Python 3.14.
-- The Vercel GitHub integration still runs preview checks on PRs; it should be disconnected.
